@@ -1,0 +1,10 @@
+[project]
+name = "hoop-autocapture"
+version = "0.1.0"
+description = "Stage 1: capture-trigger logic for a fixed basketball camera"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "opencv-python>=4.8"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "tests"]
+testpaths = ["tests"]

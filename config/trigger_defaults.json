@@ -1,0 +1,49 @@
+{
+  "_doc": "Stage-1 capture-trigger defaults. Times are seconds, motion ratios are fractions (0..1) of changed pixels, ROI coordinates are normalized to the frame (0..1). Keys starting with '_' are comments and are ignored.",
+
+  "mode": "combined",
+  "_mode_doc": "motion_only | objects | combined. combined = motion gate -> object detector in ROI, plus strong-motion fallback.",
+
+  "cooldown_seconds": 2.0,
+  "fallback_cooldown_seconds": 5.0,
+  "_cooldown_doc": "No new capture until cooldown_seconds after the previous capture. A strong-motion fallback capture (weaker evidence) additionally needs fallback_cooldown_seconds since the previous capture.",
+
+  "processing": {
+    "_doc": "motion_width/height = resolution of the cheap motion gate. detection_max_side = longest side of an ROI crop handed to the object detector (crops are downscaled to it).",
+    "motion_width": 320,
+    "motion_height": 180,
+    "detection_max_side": 640
+  },
+
+  "motion": {
+    "_doc": "pixel_diff_threshold: grey-level change (0..255) for a pixel to count as moving. min_motion_ratio: ROI fraction that opens the gate. strong_motion_ratio + strong_motion_consecutive_frames: fallback trigger. global_change_ignore_ratio: a whole-frame change above this is treated as a lighting/exposure jump and ignored.",
+    "blur_kernel": 5,
+    "pixel_diff_threshold": 25,
+    "min_motion_ratio": 0.003,
+    "strong_motion_ratio": 0.12,
+    "strong_motion_consecutive_frames": 3,
+    "global_change_ignore_ratio": 0.6
+  },
+
+  "detection": {
+    "_doc": "confidence_threshold: minimum detector confidence for a trigger. run_every_n_frames: model cadence while the gate is open. trigger_labels: labels that may fire a capture. roi_margin: ROI is grown by this fraction before cropping. run_during_cooldown: keep running the model during cooldown (costs CPU, only useful for diagnostics).",
+    "confidence_threshold": 0.5,
+    "run_every_n_frames": 3,
+    "trigger_labels": ["ball"],
+    "roi_margin": 0.1,
+    "run_during_cooldown": false
+  },
+
+  "model": {
+    "_doc": "backend: auto (CoreML model if the file exists and the TriggerApple loader is used, else colour heuristic) | coreml | color. path is relative to the app bundle resources / project root. (The Python reference also accepts onnx.)",
+    "backend": "auto",
+    "path": "models/HoopBall.mlpackage",
+    "input_size": 640,
+    "class_names": ["ball", "hoop"],
+    "nms_threshold": 0.45
+  },
+
+  "rois": [
+    {"name": "hoop", "x": 0.35, "y": 0.05, "width": 0.3, "height": 0.45}
+  ]
+}

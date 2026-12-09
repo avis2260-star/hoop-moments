@@ -1,0 +1,10 @@
+.build/
+.swiftpm/
+*.xcodeproj/
+DerivedData/
+__pycache__/
+*.pyc
+models/*.mlpackage/
+models/*.mlmodel
+models/*.mlmodelc/
+models/*.onnx
