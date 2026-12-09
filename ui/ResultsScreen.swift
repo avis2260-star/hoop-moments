@@ -25,7 +25,13 @@ public struct ResultsScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         summary(result)
-                        if !vm.albums.isEmpty { albumsSection(result) }
+                        if !vm.albums.isEmpty {
+                            ParentSendingSection(vm: vm, directory: result.directory)
+                            albumsSection(result)
+                        }
+                        if let banner = vm.banner {
+                            Text("\(banner.title): \(banner.message)").font(.footnote).foregroundStyle(.red)
+                        }
                         Text("כל הרגעים").font(.headline)
                         MediaGrid(directory: result.directory, photos: result.photos, clips: result.clips)
                         if !result.problems.isEmpty {

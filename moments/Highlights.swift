@@ -1,0 +1,118 @@
+import Capture
+import Foundation
+
+/// A player's personal highlight video: their clips, best first when they don't all fit, played in
+/// game order, trimmed around the moment, with a title (name + number) over the opening.
+public struct HighlightPlan: Equatable, Sendable {
+    public struct Segment: Equatable, Sendable {
+        /// Clip file in the game folder.
+        public let clip: String
+        /// Seconds into that clip.
+        public let start: Double
+        public let duration: Double
+    }
+
+    public let title: String
+    public let subtitle: String
+    public let segments: [Segment]
+    /// Seconds the title stays on screen (over the first segment).
+    public let titleSeconds: Double
+    public var duration: Double { segments.map(\.duration).reduce(0, +) }
+    /// File name for the finished video, e.g. "highlight_13.mp4".
+    public let fileName: String
+}
+
+public enum HighlightPlanner {
+    public struct Options: Equatable {
+        public var maxSeconds = 60.0
+        /// No segment is trimmed below this.
+        public var minSegment = 3.0
+        public var titleSeconds = 2.5
+        public init() {}
+    }
+
+    /// - Parameters:
+    ///   - album: the player's album (moments + clip names).
+    ///   - clipBefore/clipAfter: how the clips were cut around each moment (from the settings).
+    /// - Returns: nil when the player has no clips.
+    public static func plan(_ album: PlayerAlbum, clipBefore: Double, clipAfter: Double, gameTitle: String?,
+                            date: Date = Date(), options: Options = Options()) -> HighlightPlan? {
+        let clipSet = Set(album.clips)
+        var items = album.moments.compactMap { m -> (SavedMoment, String)? in
+            let clip = (m.fileName as NSString).deletingPathExtension + ".mov"
+            return clipSet.contains(clip) ? (m, clip) : nil
+        }
+        guard !items.isEmpty else { return nil }
+        let full = clipBefore + clipAfter
+        // too many for the budget even at the minimum length: keep the best-scoring ones
+        let fit = max(1, Int(options.maxSeconds / options.minSegment))
+        if items.count > fit {
+            items = Array(items.sorted { $0.0.score > $1.0.score }.prefix(fit))
+        }
+        items.sort { $0.0.mediaTime < $1.0.mediaTime }
+        let per = min(full, max(options.minSegment, options.maxSeconds / Double(items.count)))
+        // keep the moment inside the trimmed part: same before/after ratio as the clip
+        let before = full > 0 ? per * clipBefore / full : 0
+        let segments = items.map { _, clip in
+            HighlightPlan.Segment(clip: clip, start: max(0, clipBefore - before), duration: per)
+        }
+        return HighlightPlan(title: album.player.name.isEmpty ? "#\(album.player.number)" : album.player.name,
+                             subtitle: subtitle(number: album.player.number, gameTitle: gameTitle, date: date),
+                             segments: segments, titleSeconds: options.titleSeconds,
+                             fileName: "highlight_\(album.player.number).mp4")
+    }
+
+    static func subtitle(number: Int, gameTitle: String?, date: Date) -> String {
+        var parts = ["#\(number)"]
+        if let g = gameTitle?.trimmingCharacters(in: .whitespaces), !g.isEmpty { parts.append(g) }
+        parts.append(ParentMessage.dateText(date))
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// "Send to the parents": the message text, recipient and attachments for one player.
+public struct ParentMessage: Equatable, Sendable {
+    public let player: RosterPlayer
+    /// Normalized phone number (digits, optional leading +), nil = share sheet without a recipient.
+    public let recipient: String?
+    public let text: String
+    /// File names in the game folder, highlight video first.
+    public let attachments: [String]
+
+    /// - Parameters:
+    ///   - highlight: file name of the player's highlight video, if made.
+    ///   - maxPhotos: messages get heavy; the best photos only.
+    public static func make(album: PlayerAlbum, highlight: String?, gameTitle: String?, date: Date = Date(),
+                            maxPhotos: Int = 10) -> ParentMessage {
+        let photos = album.photos.sorted { $0.score > $1.score }.prefix(maxPhotos).sorted { $0.mediaTime < $1.mediaTime }
+        let firstName = album.player.name.split(separator: " ").first.map(String.init) ?? "#\(album.player.number)"
+        var game = "מהמשחק"
+        if let g = gameTitle?.trimmingCharacters(in: .whitespaces), !g.isEmpty { game += " \(g)" }
+        var what: [String] = []
+        if !photos.isEmpty { what.append(photos.count == 1 ? "תמונה אחת" : "\(photos.count) תמונות") }
+        if highlight != nil { what.append("סרטון רגעים") }
+        else if !album.clips.isEmpty { what.append(album.clips.count == 1 ? "קליפ אחד" : "\(album.clips.count) קליפים") }
+        let text = "שלום! הרגעים של \(firstName) (\(album.player.number)) \(game), \(dateText(date)) 🏀\n"
+            + (what.isEmpty ? "" : what.joined(separator: " ו") + ".\n")
+            + "צולם אוטומטית מהחצובה בצד המגרש."
+        var files: [String] = []
+        if let highlight { files.append(highlight) } else { files += album.clips.prefix(3) }
+        files += photos.map(\.fileName)
+        return ParentMessage(player: album.player, recipient: normalizePhone(album.player.parentPhone),
+                             text: text, attachments: files)
+    }
+
+    /// Digits with an optional leading "+", 9–15 digits; otherwise nil.
+    public static func normalizePhone(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        let digits = trimmed.filter(\.isNumber)
+        guard (9...15).contains(digits.count) else { return nil }
+        return (trimmed.hasPrefix("+") ? "+" : "") + digits
+    }
+
+    static func dateText(_ date: Date) -> String {
+        let c = Calendar(identifier: .gregorian).dateComponents([.day, .month, .year], from: date)
+        return "\(c.day ?? 1).\(c.month ?? 1).\(c.year ?? 2000)"
+    }
+}

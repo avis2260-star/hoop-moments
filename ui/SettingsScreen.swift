@@ -108,6 +108,9 @@ public struct SettingsScreen: View {
             Button { showRoster = true } label: {
                 LabeledContent("רשימת שחקנים", value: vm.settings.roster.isEmpty ? "אין" : "\(vm.settings.roster.count) שחקנים")
             }
+            TextField("שם המשחק (למשל: נגד חולון)", text: Binding(
+                get: { vm.settings.gameTitle ?? "" },
+                set: { vm.settings.gameTitle = $0.isEmpty ? nil : String($0.prefix(60)) }))
         } header: {
             Text("מי")
         } footer: {
@@ -220,6 +223,7 @@ struct RosterEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var newNumber = ""
     @State private var newName = ""
+    @State private var newPhone = ""
 
     private var canAdd: Bool {
         guard let n = Int(newNumber), (0...99).contains(n) else { return false }
@@ -234,22 +238,36 @@ struct RosterEditor: View {
                         TextField("מס׳", text: $newNumber).keyboardType(.numberPad).frame(width: 50)
                         TextField("שם מלא", text: $newName).textContentType(.name)
                         Button {
-                            roster.append(RosterPlayer(number: Int(newNumber)!, name: newName.trimmingCharacters(in: .whitespaces)))
+                            let phone = newPhone.trimmingCharacters(in: .whitespaces)
+                            roster.append(RosterPlayer(number: Int(newNumber)!, name: newName.trimmingCharacters(in: .whitespaces),
+                                                       parentPhone: phone.isEmpty ? nil : phone))
                             roster.sort { $0.number < $1.number }
                             newNumber = ""
                             newName = ""
+                            newPhone = ""
                         } label: { Image(systemName: "plus.circle.fill") }
                         .disabled(!canAdd)
                         .accessibilityLabel("הוסף שחקן")
                     }
+                    TextField("טלפון של הורה (לא חובה)", text: $newPhone)
+                        .keyboardType(.phonePad)
+                        .textContentType(.telephoneNumber)
                 } footer: {
-                    Text("האפליקציה קוראת את מספרי החולצות במשחק ומשייכת כל רגע לשחקן. השמות נשמרים רק בטלפון.")
+                    Text("האפליקציה קוראת את מספרי החולצות במשחק ומשייכת כל רגע לשחקן. הטלפון משמש לשליחת הרגעים להורים בסוף המשחק. הכול נשמר רק בטלפון.")
                 }
                 Section {
                     ForEach($roster) { $player in
-                        HStack {
-                            Text("\(player.number)").font(.headline.monospacedDigit()).frame(width: 36)
-                            TextField("שם מלא", text: $player.name)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("\(player.number)").font(.headline.monospacedDigit()).frame(width: 36)
+                                TextField("שם מלא", text: $player.name)
+                            }
+                            TextField("טלפון של הורה", text: Binding(
+                                get: { player.parentPhone ?? "" },
+                                set: { player.parentPhone = $0.isEmpty ? nil : $0 }))
+                                .keyboardType(.phonePad)
+                                .font(.footnote)
+                                .padding(.leading, 44)
                         }
                     }
                     .onDelete { roster.remove(atOffsets: $0) }

@@ -64,6 +64,12 @@ public final class GameViewModel: ObservableObject {
     @Published public private(set) var result: GameResult?
     @Published public private(set) var albums: [PlayerAlbum] = []
     @Published public private(set) var finishProgress = ""
+    /// Player number -> finished highlight video.
+    @Published public private(set) var highlights: [Int: URL] = [:]
+    @Published public private(set) var highlightsInProgress: Set<Int> = []
+    /// Players whose parents were sent their moments (this result).
+    @Published public var sentToParents: Set<Int> = []
+    private var highlightQueue: [PlayerAlbum] = []
 
     public enum TriggerIndicator: Equatable {
         case watching, captured, cooldown(remaining: Double), paused
@@ -372,9 +378,56 @@ public final class GameViewModel: ObservableObject {
         session = nil
     }
 
+    // MARK: - Highlights and parents
+
+    /// Builds one player's highlight video (queued: one export at a time).
+    public func makeHighlight(for album: PlayerAlbum) {
+        guard result != nil, highlights[album.player.number] == nil,
+              !highlightsInProgress.contains(album.player.number) else { return }
+        highlightsInProgress.insert(album.player.number)
+        highlightQueue.append(album)
+        if highlightsInProgress.count == 1 { nextHighlight() }
+    }
+
+    public func makeAllHighlights() {
+        albums.filter { !$0.clips.isEmpty }.forEach(makeHighlight)
+    }
+
+    private func nextHighlight() {
+        guard let result, !highlightQueue.isEmpty else { return }
+        let album = highlightQueue.removeFirst()
+        let number = album.player.number
+        guard let plan = HighlightPlanner.plan(album, clipBefore: settings.clipBefore, clipAfter: settings.clipAfter,
+                                               gameTitle: settings.gameTitle) else {
+            highlightsInProgress.remove(number)
+            return nextHighlight()
+        }
+        let output = result.directory.appendingPathComponent(plan.fileName)
+        HighlightComposer.compose(plan, clipsIn: result.directory, output: output) { [weak self] outcome in
+            guard let self else { return }
+            self.highlightsInProgress.remove(number)
+            switch outcome {
+            case let .success(url): self.highlights[number] = url
+            case let .failure(e):
+                self.banner = AppError(title: "הסרטון של \(album.player.displayName) לא נוצר", message: "\(e)",
+                                       recovery: .none, stopsCapture: false)
+            }
+            self.nextHighlight()
+        }
+    }
+
+    /// Message for the player's parent: highlight video (if made) + best photos.
+    public func parentMessage(for album: PlayerAlbum) -> ParentMessage {
+        ParentMessage.make(album: album, highlight: highlights[album.player.number]?.lastPathComponent, gameTitle: settings.gameTitle)
+    }
+
     public func newGame() {
         result = nil
         albums = []
+        highlights = [:]
+        highlightsInProgress = []
+        highlightQueue = []
+        sentToParents = []
         flow.send(.newGame)
         advisor = FramingAdvisor()
         startPreview()

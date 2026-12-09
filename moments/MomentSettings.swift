@@ -76,6 +76,8 @@ public struct MomentSettings: Equatable, Codable, Sendable {
     /// Team list (number + full name). In team mode the app reads every player's number, tags each moment
     /// with the player, gives every listed player a fair share of the photos and builds personal albums.
     public var roster: [RosterPlayer] = []
+    /// Shown in messages and highlight titles, e.g. "נגד חולון".
+    public var gameTitle: String?
 
     /// Jersey numbers must be read during the game (one player, or a team with a roster).
     public var wantsJerseyNumbers: Bool { subject.number != nil || !roster.isEmpty }
@@ -115,13 +117,14 @@ public struct MomentSettings: Equatable, Codable, Sendable {
         try check(roster.allSatisfy { (0...99).contains($0.number) }, "roster: jersey numbers must be 0–99")
         try check(Set(roster.map(\.number)).count == roster.count, "roster: each number once")
         try check(roster.allSatisfy { $0.name.count <= 60 }, "roster: name too long")
+        try check((gameTitle?.count ?? 0) <= 60, "game_title too long")
     }
 
     // MARK: - JSON
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case subject, opponentColor, photoCount, output, kinds, lens, court, clipBefore, clipAfter, minGapSeconds, expectedMinutes,
-             candidateBudget, keepFullRecording, roster
+             candidateBudget, keepFullRecording, roster, gameTitle
     }
 
     public init(from decoder: Decoder) throws {
@@ -140,6 +143,7 @@ public struct MomentSettings: Equatable, Codable, Sendable {
         candidateBudget = try c.decodeIfPresent(Int.self, forKey: .candidateBudget)
         keepFullRecording = try c.decodeIfPresent(Bool.self, forKey: .keepFullRecording) ?? keepFullRecording
         roster = try c.decodeIfPresent([RosterPlayer].self, forKey: .roster) ?? []
+        gameTitle = try c.decodeIfPresent(String.self, forKey: .gameTitle)
     }
 
     public static func load(from data: Data) throws -> MomentSettings {
