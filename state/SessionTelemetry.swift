@@ -52,6 +52,8 @@ public final class SessionTelemetry: TimingSink {
         public var lastCandidateAt: TimeInterval?
         public var elapsed: TimeInterval = 0
 
+        public init() {}
+
         /// Model runs (pose or object detector) per saved photo — efficiency of the trigger.
         public var modelRunsPerPhoto: Double? {
             let runs = (counters["detector_runs"] ?? 0) + (counters["pose_runs"] ?? 0)

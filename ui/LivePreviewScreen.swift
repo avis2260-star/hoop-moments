@@ -5,6 +5,7 @@ import Camera
 import Capture
 import Moments
 import SwiftUI
+import Trigger
 import UIKit
 
 /// Live camera picture (AVCaptureVideoPreviewLayer) — aspect-fit, so normalized overlays line up.
