@@ -183,8 +183,11 @@ public final class GameViewModel: ObservableObject {
         guard let camera = previewCamera else { done?(); return }
         camera.onFrame = nil
         previewCamera = nil
-        previewSession = nil
-        camera.stop { done?() }
+        // detach the preview only after the session stopped: detaching a running session blocks the main thread
+        camera.stop { [weak self] in
+            if self?.previewCamera == nil { self?.previewSession = nil }
+            done?()
+        }
     }
 
     /// The phone was turned (setup screen): keep frames upright for detection.

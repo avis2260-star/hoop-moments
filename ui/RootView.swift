@@ -22,8 +22,10 @@ public struct RootView: View {
             case .setup, .starting:
                 if cameraSetup {
                     SetupScreen(vm: vm, showGuide: $showGuide, showSettings: $showSettings) {
-                        vm.leaveCameraSetup()
+                        // screen and rotation first (instant), camera shutdown afterwards in the background
                         cameraSetup = false
+                        AppOrientation.lock(.portrait)
+                        DispatchQueue.main.async { vm.leaveCameraSetup() }
                     }
                     .orientation(.landscape)
                 } else {
