@@ -9,6 +9,7 @@ public protocol FileSystem: AnyObject {
     func fileExists(at url: URL) -> Bool
     /// Atomic write (never leaves a half-written file behind).
     func write(_ data: Data, to url: URL) throws
+    func removeItem(at url: URL) throws
 }
 
 public final class DiskFileSystem: FileSystem {
@@ -37,6 +38,10 @@ public final class DiskFileSystem: FileSystem {
 
     public func write(_ data: Data, to url: URL) throws {
         try data.write(to: url, options: .atomic)
+    }
+
+    public func removeItem(at url: URL) throws {
+        try fm.removeItem(at: url)
     }
 }
 
@@ -170,7 +175,8 @@ public final class StorageService: MomentStore {
         let saved = SavedMoment(index: index, fileName: fileName, mediaTime: image.timestamp, candidateTime: candidate.timestamp,
                                 wallTime: iso8601(now), reason: candidate.reason, score: candidate.score,
                                 roiName: candidate.roiName, region: candidate.region,
-                                width: image.width, height: image.height, bytes: image.data.count)
+                                width: image.width, height: image.height, bytes: image.data.count,
+                                tags: candidate.tags, subjectID: candidate.subjectID)
         moments.append(saved)
         do {
             try writeManifestLocked()

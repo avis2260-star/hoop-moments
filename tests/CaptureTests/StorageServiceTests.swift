@@ -152,4 +152,5 @@ class InMemoryFileSystemBase: FileSystem {
     func createDirectory(at url: URL) throws {}
     func fileExists(at url: URL) -> Bool { false }
     func write(_ data: Data, to url: URL) throws {}
+    func removeItem(at url: URL) throws {}
 }

@@ -1,0 +1,37 @@
+# Builds the package and the iOS app on a GitHub-hosted Mac for every push, so iOS-only code
+# (camera/, ui/, TriggerApple) is compiled even without a Mac at home.
+name: iOS build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app || true
+
+      - name: Package tests (macOS)
+        run: swift test
+
+      - name: Build package for iOS
+        run: |
+          xcodebuild build -scheme HoopAutoCapture-Package \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO | xcpretty || exit ${PIPESTATUS[0]}
+
+      - name: Generate Xcode project
+        run: brew install xcodegen && cd app && xcodegen
+
+      - name: Build app (simulator, unsigned)
+        run: |
+          cd app
+          xcodebuild build -project HoopMoments.xcodeproj -scheme HoopMoments \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO | xcpretty || exit ${PIPESTATUS[0]}

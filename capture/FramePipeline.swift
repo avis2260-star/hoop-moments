@@ -60,7 +60,12 @@ public enum ThermalLevel: Int, Comparable, Sendable {
 public struct AnalysisPacer: Equatable {
     public var targetFPS: Double
     public private(set) var thermal: ThermalLevel = .nominal
+    /// Load policy: no analysis at all (recording continues).
+    public var paused = false
+    /// Analysis slots that came due while the previous analysis was still running.
+    public private(set) var droppedSlots = 0
     private var lastAnalysed: TimeInterval?
+    private var lastDropCounted: TimeInterval?
 
     public init(targetFPS: Double = 10) {
         precondition(targetFPS > 0)
@@ -83,16 +88,24 @@ public struct AnalysisPacer: Equatable {
     /// Call for every camera frame; true = analyse this one. `analysisBusy` drops the frame instead
     /// of queueing it (queued frames only add latency).
     public mutating func shouldAnalyse(at timestamp: TimeInterval, analysisBusy: Bool) -> Bool {
-        if analysisBusy { return false }
-        if let last = lastAnalysed, timestamp >= last {
-            // half-frame tolerance so 30 fps camera / 10 fps target gives exactly every 3rd frame
-            guard timestamp - last >= 1 / effectiveFPS - 0.5 / 120 else { return false }
+        if paused { return false }
+        let interval = 1 / effectiveFPS - 0.5 / 120  // half-frame tolerance: 30 fps camera / 10 fps -> every 3rd frame
+        let due = lastAnalysed.map { timestamp < $0 || timestamp - $0 >= interval } ?? true
+        if analysisBusy {
+            // count each missed slot once, not every camera frame while busy
+            if due, lastDropCounted.map({ timestamp < $0 || timestamp - $0 >= interval }) ?? true {
+                droppedSlots += 1
+                lastDropCounted = timestamp
+            }
+            return false
         }
+        guard due else { return false }
         lastAnalysed = timestamp
         return true
     }
 
     public mutating func reset() {
         lastAnalysed = nil
+        lastDropCounted = nil
     }
 }

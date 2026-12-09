@@ -70,7 +70,7 @@ final class FakeStore: MomentStore {
         let m = SavedMoment(index: saved.count + 1, fileName: "\(saved.count + 1).heic", mediaTime: image.timestamp,
                             candidateTime: candidate.timestamp, wallTime: "", reason: candidate.reason, score: candidate.score,
                             roiName: candidate.roiName, region: candidate.region, width: image.width, height: image.height,
-                            bytes: image.data.count)
+                            bytes: image.data.count, tags: candidate.tags, subjectID: candidate.subjectID)
         saved.append(m)
         return m
     }
@@ -97,6 +97,9 @@ final class InMemoryFileSystem: FileSystem {
     func write(_ data: Data, to url: URL) throws {
         if let error = writeFailure?(url) { throw error }
         files[url.standardizedFileURL.path] = data
+    }
+    func removeItem(at url: URL) throws {
+        guard files.removeValue(forKey: url.standardizedFileURL.path) != nil else { throw WriteError(message: "no such file") }
     }
     func data(_ dir: URL, _ name: String) -> Data? { files[dir.appendingPathComponent(name).standardizedFileURL.path] }
 }

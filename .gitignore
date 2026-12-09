@@ -11,3 +11,9 @@ models/*.onnx
 prototype/.venv/
 prototype/out/
 *.pt
+prototype/weights/
+app/HoopMoments.xcodeproj/
+app/Generated/
+# SwiftPM-on-Windows drops the AppUI resource bundle here
+/Info.plist
+/trigger_defaults.json

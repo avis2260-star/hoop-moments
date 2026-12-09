@@ -5,6 +5,7 @@
   players  DIR --team T                  one crop per player track -> DIR/players.jpg
   pick     DIR (--team T | --player IDS) score, select N moments, export photos/crops/clips + gallery.html
   collect  DIR selection.json DEST       copy the photos/clips chosen in the gallery
+  pro      DIR --moments 3,12,...         'pro photographer' finish: HDR, composition, AI upscale, background blur
 
 T = a cluster number from `teams` (e.g. 0) or a colour like "#f05121".
 """
@@ -105,6 +106,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("selection", type=Path)
     c.add_argument("dest", type=Path)
 
+    r = sub.add_parser("pro")
+    r.add_argument("out", type=Path)
+    r.add_argument("--moments", required=True, help="moment numbers from the gallery, comma separated")
+    r.add_argument("--team", help="shirt colour of the subject, e.g. #f05121 (picks the right player when people overlap)")
+
     args = ap.parse_args(argv)
 
     if args.cmd == "analyze":
@@ -112,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"timeline: {len(tl.chapters)} file(s), {tl.width}x{tl.height} @ {tl.fps:.2f} fps, {tl.duration / 60:.1f} min")
         A.analyze(tl, args.out, fps=args.fps, start=args.start, duration=args.duration, court=_polygon(args.court),
                   pose_model=args.pose_model, ball_model=None if args.no_ball else "yolo11m.pt")
+        return 0
+
+    if args.cmd == "pro":
+        from .pro import run
+        print(f"compare: {run(args.out, [int(x) for x in args.moments.split(',')], team_color=args.team)}")
         return 0
 
     meta, frames = A.load(args.out)

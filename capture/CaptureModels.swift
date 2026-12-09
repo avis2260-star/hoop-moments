@@ -13,13 +13,20 @@ public struct MomentCandidate: Equatable, Sendable, Codable {
     /// Subject area in normalized frame coordinates (0...1, top-left origin) — used to pick the
     /// sharpest frame and, later, for crops. nil = whole frame.
     public let region: BoundingBox?
+    /// What made it a moment, e.g. ["jump", "arms_up"].
+    public let tags: [String]
+    /// Who it is about (player track id), for variety in the final selection.
+    public let subjectID: Int?
 
-    public init(timestamp: TimeInterval, reason: String, score: Double = 1, roiName: String? = nil, region: BoundingBox? = nil) {
+    public init(timestamp: TimeInterval, reason: String, score: Double = 1, roiName: String? = nil, region: BoundingBox? = nil,
+                tags: [String] = [], subjectID: Int? = nil) {
         self.timestamp = timestamp
         self.reason = reason
         self.score = score
         self.roiName = roiName
         self.region = region
+        self.tags = tags
+        self.subjectID = subjectID
     }
 }
 
@@ -55,6 +62,43 @@ public struct SavedMoment: Equatable, Sendable, Codable {
     public let width: Int
     public let height: Int
     public let bytes: Int
+    public let tags: [String]
+    public let subjectID: Int?
+
+    public init(index: Int, fileName: String, mediaTime: TimeInterval, candidateTime: TimeInterval, wallTime: String,
+                reason: String, score: Double, roiName: String?, region: BoundingBox?, width: Int, height: Int, bytes: Int,
+                tags: [String] = [], subjectID: Int? = nil) {
+        self.index = index
+        self.fileName = fileName
+        self.mediaTime = mediaTime
+        self.candidateTime = candidateTime
+        self.wallTime = wallTime
+        self.reason = reason
+        self.score = score
+        self.roiName = roiName
+        self.region = region
+        self.width = width
+        self.height = height
+        self.bytes = bytes
+        self.tags = tags
+        self.subjectID = subjectID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case index, fileName, mediaTime, candidateTime, wallTime, reason, score, roiName, region, width, height, bytes, tags, subjectID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(index: c.decode(Int.self, forKey: .index), fileName: c.decode(String.self, forKey: .fileName),
+                      mediaTime: c.decode(Double.self, forKey: .mediaTime), candidateTime: c.decode(Double.self, forKey: .candidateTime),
+                      wallTime: c.decode(String.self, forKey: .wallTime), reason: c.decode(String.self, forKey: .reason),
+                      score: c.decode(Double.self, forKey: .score), roiName: c.decodeIfPresent(String.self, forKey: .roiName),
+                      region: c.decodeIfPresent(BoundingBox.self, forKey: .region), width: c.decode(Int.self, forKey: .width),
+                      height: c.decode(Int.self, forKey: .height), bytes: c.decode(Int.self, forKey: .bytes),
+                      tags: c.decodeIfPresent([String].self, forKey: .tags) ?? [],  // manifests written before tags existed
+                      subjectID: c.decodeIfPresent(Int.self, forKey: .subjectID))
+    }
 }
 
 public enum CaptureError: Error, Equatable, CustomStringConvertible {

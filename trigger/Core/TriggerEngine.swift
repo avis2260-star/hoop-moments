@@ -83,6 +83,9 @@ public final class TriggerEngine {
     static let timeEpsilon: TimeInterval = 1e-6
 
     public let config: TriggerConfig
+    /// Load policy override of `detection.run_every_n_frames` (nil = config value). Set on the processing thread.
+    public var runEveryNFramesOverride: Int?
+    private var runEveryN: Int { max(1, runEveryNFramesOverride ?? config.detection.runEveryNFrames) }
     public let mode: TriggerMode
     public let detector: ObjectDetector?
     public let motionDetector: MotionDetector
@@ -176,7 +179,7 @@ public final class TriggerEngine {
             if let first = active.first { candidate = .motion; roiName = first }
         } else {
             let gate = mode == .objects ? roiNames : active
-            let due = framesSinceDetection >= cfg.detection.runEveryNFrames
+            let due = framesSinceDetection >= runEveryN
             if !gate.isEmpty && due {
                 if inCooldown && !cfg.detection.runDuringCooldown {
                     blockedBy = .cooldown

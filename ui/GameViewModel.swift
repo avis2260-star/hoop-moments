@@ -1,0 +1,386 @@
+#if canImport(SwiftUI) && os(iOS)
+import AppState
+import AVFoundation
+import Camera
+import Capture
+import Combine
+import Moments
+import SwiftUI
+import Trigger
+import TriggerApple
+import UIKit
+
+/// Battery / heat / Low Power Mode from UIKit, behind the `DeviceStatusProvider` protocol (state stays UIKit-free).
+public final class UIDeviceStatusProvider: DeviceStatusProvider {
+    public init() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+    }
+
+    public func current() -> DeviceStatus {
+        let device = UIDevice.current
+        let level = device.batteryLevel  // -1 when unknown
+        return DeviceStatus(thermal: CameraController.thermalLevel(ProcessInfo.processInfo.thermalState),
+                            batteryLevel: level < 0 ? nil : Double(level),
+                            charging: device.batteryState == .charging || device.batteryState == .full,
+                            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
+}
+
+/// What the app captures: players by shirt (the game mode) or the stage-1 hoop trigger.
+public enum CaptureMode: String, CaseIterable, Identifiable {
+    case players, hoop
+    public var id: String { rawValue }
+    public var label: String { self == .players ? "רגעי שחקנים (מומלץ)" : "טריגר סל (שלב 1)" }
+}
+
+/// The whole app's state for the screens: settings, setup preview, the running game, results.
+/// Views only read published values and call methods. Main thread only: every camera/session callback
+/// already arrives on the main queue (background work hops back with DispatchQueue.main).
+public final class GameViewModel: ObservableObject {
+    // settings
+    @Published public var settings: MomentSettings
+    @Published public var advanced: AdvancedTriggerSettings
+    @Published public var mode: CaptureMode = .players
+    @Published public var settingsError: String?
+
+    // flow
+    @Published public private(set) var flow = GameFlow()
+    @Published public private(set) var banner: AppError?
+
+    // setup preview
+    @Published public private(set) var previewSession: AVCaptureSession?
+    @Published public private(set) var advice: FramingAdvisor.Advice = .noPlayers
+    /// People seen in the preview, normalized boxes (for the overlay and tap-to-pick).
+    @Published public private(set) var previewPeople: [CGRect] = []
+    @Published public var markingCourt = false
+
+    // running game
+    @Published public private(set) var telemetry = SessionTelemetry.Snapshot()
+    @Published public private(set) var load: LoadController.Decision?
+    @Published public private(set) var recording: GameRecorder.State = .idle
+    @Published public private(set) var triggerState: TriggerIndicator = .watching
+
+    // results
+    @Published public private(set) var result: GameResult?
+    @Published public private(set) var albums: [PlayerAlbum] = []
+    @Published public private(set) var finishProgress = ""
+
+    public enum TriggerIndicator: Equatable {
+        case watching, captured, cooldown(remaining: Double), paused
+        public var label: String {
+            switch self {
+            case .watching: return "מחפש רגעים"
+            case .captured: return "צולם!"
+            case let .cooldown(r): return String(format: "המתנה %.1f ש׳", r)
+            case .paused: return "ניתוח מושהה"
+            }
+        }
+    }
+
+    public let store: SettingsStore
+    private let deviceStatus: DeviceStatusProvider
+    private let telemetrySink = SessionTelemetry()
+    private let loadController = LoadController()
+    private var session: AutoCaptureSession?
+    private var previewCamera: CameraController?
+    private let visionQueue = DispatchQueue(label: "setup.vision", qos: .userInitiated)
+    private var advisor = FramingAdvisor()
+    private var lastPreviewFrame: (ImageFrame, [PersonObservation])?
+    private var ticker: AnyCancellable?
+    private var lastInteraction = Date()
+    private var lastSavedWall: Date?
+
+    /// Dim the screen after this long without a touch during the game.
+    public var dimAfter: TimeInterval = 60
+
+    public init(store: SettingsStore, deviceStatus: DeviceStatusProvider = UIDeviceStatusProvider()) {
+        self.store = store
+        self.deviceStatus = deviceStatus
+        settings = store.loadMomentSettings()
+        advanced = (try? store.advancedSettings()) ?? AdvancedTriggerSettings(config: .default)
+        loadController.ecoMode = advanced.ecoMode
+    }
+
+    /// App wiring: settings in Application Support, defaults from the bundled config.
+    public static func live() -> GameViewModel {
+        let dir = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+            ?? FileManager.default.temporaryDirectory
+        let defaults = Bundle.module.url(forResource: "trigger_defaults", withExtension: "json").flatMap { try? Data(contentsOf: $0) }
+            ?? Data("{}".utf8)
+        return GameViewModel(store: SettingsStore(directory: dir.appendingPathComponent("Settings"), defaultsJSON: defaults))
+    }
+
+    // MARK: - Settings
+
+    public func saveSettings() {
+        do {
+            try store.save(settings)
+            try store.save(advanced)
+            loadController.ecoMode = advanced.ecoMode
+            settingsError = nil
+        } catch {
+            settingsError = "לא נשמר: \(error)"
+        }
+    }
+
+    public func resetAdvanced() {
+        try? store.resetAdvanced()
+        advanced = (try? store.advancedSettings()) ?? advanced
+        loadController.ecoMode = advanced.ecoMode
+    }
+
+    // MARK: - Setup preview (framing meter, tap a player to pick the shirt colour)
+
+    public func startPreview() {
+        guard previewCamera == nil, case .setup = flow.phase else { return }
+        var cam = CameraSettings()
+        cam.zoom = settings.lens.zoom
+        cam.lockAfterSettling = false
+        let camera = CameraController(settings: cam)
+        var ex = FrameExtractor.Settings()
+        ex.color = .bgra
+        ex.analysisMaxSide = 960
+        ex.bufferFPS = 0
+        let extractor = FrameExtractor(settings: ex, rois: []) { _ in }
+        previewCamera = camera
+        // video queue: two analyses per second are plenty for advice; Vision on its own queue
+        var last = -1.0
+        var visionBusy = false
+        let visionQueue = self.visionQueue
+        camera.onFrame = { [weak self] buffer in
+            let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(buffer))
+            guard !visionBusy, t - last >= 0.5 || t < last, let pb = CMSampleBufferGetImageBuffer(buffer),
+                  let frame = extractor.makeAnalysisFrame(pb, timestamp: t) else { return }
+            last = t
+            visionBusy = true
+            visionQueue.async {
+                let people = (try? VisionPersonDetector().detect(in: frame.image)) ?? []
+                camera.videoQueue.async { visionBusy = false }
+                DispatchQueue.main.async { self?.previewAnalysed(frame, people: people) }
+            }
+        }
+        camera.start { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success: self.previewSession = camera.session
+            case let .failure(e):
+                self.previewCamera = nil
+                self.flow.send(.start)  // setup -> starting so the error returns to setup when dismissed
+                self.flow.send(.error(e))
+            }
+        }
+    }
+
+    public func stopPreview(_ done: (() -> Void)? = nil) {
+        guard let camera = previewCamera else { done?(); return }
+        camera.onFrame = nil
+        previewCamera = nil
+        previewSession = nil
+        camera.stop { done?() }
+    }
+
+    /// Lens changed in settings: restart the preview with the new zoom.
+    public func lensChanged() {
+        advisor = FramingAdvisor()
+        stopPreview { [weak self] in self?.startPreview() }
+    }
+
+    private func previewAnalysed(_ frame: AnalysisFrame, people: [PersonObservation]) {
+        guard previewCamera != nil else { return }
+        advisor.add(people, imageWidth: frame.image.width, imageHeight: frame.image.height,
+                    sourceHeight: frame.sourceHeight, court: settings.court)
+        advice = advisor.advice(lens: settings.lens)
+        lastPreviewFrame = (frame.image, people)
+        let w = Double(frame.image.width), h = Double(frame.image.height)
+        previewPeople = people.map { CGRect(x: $0.box.x / w, y: $0.box.y / h, width: $0.box.width / w, height: $0.box.height / h) }
+    }
+
+    /// Tap on a player in the preview (normalized point): their shirt colour becomes the team colour.
+    @discardableResult
+    public func pickShirt(at point: CGPoint) -> Bool {
+        guard let last = lastPreviewFrame else { return false }
+        let image = last.0, people = last.1
+        let p = Point(x: point.x * Double(image.width), y: point.y * Double(image.height))
+        guard let person = people.first(where: { $0.box.contains(x: p.x, y: p.y) }),
+              let lab = JerseySampler.sample(image, person: person) else { return false }
+        let hex = lab.hex
+        switch settings.subject {
+        case .team: settings.subject = .team(color: hex)
+        case let .player(_, n): settings.subject = .player(color: hex, number: n)
+        }
+        return true
+    }
+
+    // MARK: - Game
+
+    public func startGame() {
+        guard flow.send(.start) else { return }
+        saveSettings()
+        stopPreview { [weak self] in self?.launchSession() }
+    }
+
+    private func launchSession() {
+        do {
+            let session: AutoCaptureSession
+            switch mode {
+            case .players:
+                session = try AutoCaptureSession(game: settings)
+            case .hoop:
+                let config = try store.triggerConfig()
+                let engine = try TriggerEngine.makeForDevice(config: config)
+                var c = AutoCaptureSession.Configuration()
+                c.policy = CaptureManager.Policy(cooldown: config.cooldownSeconds, maxCaptures: settings.photoCount)
+                c.camera.zoom = settings.lens.zoom
+                session = try AutoCaptureSession(configuration: c, source: TriggerMomentSource(engine: engine), rois: config.rois)
+            }
+            telemetrySink.reset()
+            loadController.reset()
+            session.timing = telemetrySink
+            session.onEvent = { [weak self] event in self?.handle(event) }
+            self.session = session
+            session.start { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.flow.send(.started)
+                    self.lastInteraction = Date()
+                    UIApplication.shared.isIdleTimerDisabled = true  // the screen must not lock mid-game
+                    self.startTicker()
+                case let .failure(e):
+                    self.session = nil
+                    self.flow.send(.error(e))
+                }
+            }
+        } catch let e as CaptureError {
+            flow.send(.error(e))
+        } catch {
+            flow.send(.error(.sessionConfigurationFailed(String(describing: error))))
+        }
+    }
+
+    private func handle(_ event: AutoCaptureSession.Event) {
+        switch event {
+        case let .capture(e):
+            telemetrySink.observe(e)
+            switch e {
+            case .saved:
+                lastSavedWall = Date()
+                triggerState = .captured
+            case let .failed(err, _):
+                banner = AppError(err)
+            case let .storageFull(bytes):
+                banner = AppError(.storageFull(availableBytes: bytes))
+            default: break
+            }
+        case let .camera(e):
+            switch e {
+            case let .error(err):
+                if AppError(err).stopsCapture { abortGame() }
+                flow.send(.error(err))
+                if !AppError(err).stopsCapture { banner = AppError(err) }
+            case let .interrupted(reason):
+                banner = AppError(.sessionInterrupted(reason))
+            case .interruptionEnded:
+                banner = nil
+            default: break
+            }
+        case let .recording(state):
+            recording = state
+            if case let .failed(reason) = state {
+                banner = AppError(title: "ההקלטה נעצרה", message: "הקליפים לא יהיו זמינים (\(reason)). התמונות ממשיכות.",
+                                  recovery: .none, stopsCapture: false)
+            }
+        }
+    }
+
+    /// Every 2 s: device + storage into telemetry, one load decision, indicators, auto-dim.
+    private func startTicker() {
+        ticker = Timer.publish(every: 2, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.tick() }
+        tick()
+    }
+
+    private func tick() {
+        guard let session else { return }
+        telemetrySink.update(device: deviceStatus.current())
+        telemetrySink.update(usableStorageBytes: session.usableStorageBytes)
+        let snap = telemetrySink.snapshot()
+        telemetry = snap
+        let decision = loadController.evaluate(snap, now: ProcessInfo.processInfo.systemUptime)
+        if decision != load {
+            session.applyLoad(analysisFPS: decision.analysisFPS, analysisMaxSide: decision.analysisMaxSide,
+                              paused: decision.analysisPaused,
+                              detectorEveryNFrames: mode == .hoop ? decision.detectorEveryNFrames : nil)
+            if decision.analysisPaused, decision.reasons.contains(.critical) { banner = .overheated }
+            else if banner == .overheated { banner = nil }
+            load = decision
+        }
+        let cooldown = session.configuration.policy.cooldown
+        if decision.analysisPaused {
+            triggerState = .paused
+        } else if let saved = lastSavedWall, Date().timeIntervalSince(saved) < cooldown {
+            triggerState = .cooldown(remaining: cooldown - Date().timeIntervalSince(saved))
+        } else {
+            triggerState = .watching
+        }
+        if case .running(false) = flow.phase, Date().timeIntervalSince(lastInteraction) > dimAfter {
+            flow.send(.setDimmed(true))
+        }
+    }
+
+    /// Any touch during the game: wake the screen.
+    public func userInteracted() {
+        lastInteraction = Date()
+        if case .running(true) = flow.phase { flow.send(.setDimmed(false)) }
+    }
+
+    public func dismissBanner() { banner = nil }
+    public func dismissError() { flow.send(.dismissError) }
+
+    public func finishGame() {
+        guard let session, flow.send(.finish) else { return }
+        ticker = nil
+        UIApplication.shared.isIdleTimerDisabled = false
+        if mode == .hoop {
+            let saved = session.storage.savedMoments
+            session.stop { [weak self] in self?.flow.send(.finished(photos: saved.count, clips: 0)) }
+            return
+        }
+        session.finishGame(progress: { [weak self] p in
+            DispatchQueue.main.async {
+                self?.finishProgress = p
+                self?.flow.send(.finishProgress(p))
+            }
+        }) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case let .success(r):
+                self.result = r
+                self.albums = PlayerAlbum.make(moments: r.kept, photosKept: !r.photos.isEmpty, clips: r.clips,
+                                               roster: self.settings.roster)
+                self.flow.send(.finished(photos: r.photos.count, clips: r.clips.count))
+            case let .failure(e):
+                self.flow.send(.error(e))
+            }
+            self.session = nil
+        }
+    }
+
+    private func abortGame() {
+        ticker = nil
+        UIApplication.shared.isIdleTimerDisabled = false
+        session?.stop()
+        session = nil
+    }
+
+    public func newGame() {
+        result = nil
+        albums = []
+        flow.send(.newGame)
+        advisor = FramingAdvisor()
+        startPreview()
+    }
+
+    /// Preview layer source for the live screen: the game's camera while running, else the setup camera.
+    public var activeCaptureSession: AVCaptureSession? { session?.camera.session ?? previewSession }
+}
+#endif

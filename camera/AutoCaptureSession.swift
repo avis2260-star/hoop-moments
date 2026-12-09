@@ -2,6 +2,7 @@
 import AVFoundation
 import Capture
 import Foundation
+import Moments
 import Trigger
 
 /// One object for the app (stage 3) to drive: camera → frame extractor → moment source →
@@ -48,6 +49,12 @@ public final class AutoCaptureSession {
     public private(set) var extractor: FrameExtractor!
     public private(set) var recorder: GameRecorder?
     public var onEvent: ((Event) -> Void)?
+    /// Telemetry: stage timings from the moment source, analysed / dropped frames. Set before `start`.
+    public weak var timing: TimingSink? {
+        didSet { (source as? TimingReporting)?.timing = timing }
+    }
+    /// Set in game mode (`init(game:)`).
+    public internal(set) var momentSettings: MomentSettings?
 
     private let source: MomentSource
     private let rois: [ROI]
@@ -135,9 +142,11 @@ public final class AutoCaptureSession {
 
         let source = self.source
         let extractor = FrameExtractor(settings: configuration.extractor, rois: rois, analysisFPS: configuration.analysisFPS,
-                                       ringBuffer: ring) { [weak manager] frame in
+                                       ringBuffer: ring) { [weak manager, weak self] frame in
             manager?.process(frame, with: source)
+            self?.timing?.frameAnalysed()
         }
+        extractor.onDropped = { [weak self] n in self?.timing?.frameDropped(n) }
         extractor.onBuffered = { [weak self] in self?.bufferedCapturer?.framesDidAdvance() }
         extractor.setThermal(CameraController.thermalLevel(ProcessInfo.processInfo.thermalState))
         self.extractor = extractor
@@ -167,6 +176,15 @@ public final class AutoCaptureSession {
         }
     }
 
+    /// Applies the load policy's decision (see `LoadController`). Safe from any thread.
+    public func applyLoad(analysisFPS: Double, analysisMaxSide: Int, paused: Bool, detectorEveryNFrames: Int?) {
+        extractor?.applyLoad(analysisFPS: analysisFPS, analysisMaxSide: analysisMaxSide, paused: paused)
+        (source as? DetectorCadenceAdjustable)?.setDetectorEveryNFrames(detectorEveryNFrames)
+    }
+
+    /// Free bytes for photos (after the reserve), or nil before the session started.
+    public var usableStorageBytes: Int64? { storage.session == nil ? nil : storage.usableBytes() }
+
     private func handleCamera(_ event: CameraEvent) {
         switch event {
         case let .thermal(level):
@@ -177,6 +195,87 @@ public final class AutoCaptureSession {
             break
         }
         onEvent?(.camera(event))
+    }
+}
+
+// MARK: - Game mode: settings chosen before the game, everything else automatic
+
+extension AutoCaptureSession.Configuration {
+    /// Camera/analysis/capture settings for unattended player-moment capture.
+    public static func game(_ settings: MomentSettings) -> AutoCaptureSession.Configuration {
+        var c = AutoCaptureSession.Configuration()
+        c.extractor.color = .bgra          // shirt colour
+        c.extractor.analysisMaxSide = 1280 // players are small in a wide shot
+        c.analysisFPS = 10
+        // candidates may be close together; the final selection enforces settings.minGapSeconds
+        c.policy = CaptureManager.Policy(cooldown: min(1.0, settings.minGapSeconds), maxCaptures: settings.effectiveCandidateBudget)
+        c.recordGame = settings.output.wantsClips
+        c.camera.zoom = settings.lens.zoom
+        c.strategy = .bufferedFrame
+        return c
+    }
+}
+
+public struct GameResult {
+    public let directory: URL
+    /// Kept photos (empty when only clips were wanted).
+    public let photos: [SavedMoment]
+    /// Clip file names in `directory`.
+    public let clips: [String]
+    /// Files that could not be deleted or clips that could not be cut.
+    public let problems: [String]
+    /// Every kept moment (also when only clips are wanted) — for per-player albums.
+    public var kept: [SavedMoment] = []
+}
+
+extension AutoCaptureSession {
+    /// Session for a game: Vision people + pose, shirt colour, jersey number (player mode).
+    public convenience init(game settings: MomentSettings, storageRoot: URL? = nil) throws {
+        let engine = try PlayerMomentEngine(settings: settings, detector: VisionPersonDetector(),
+                                            numberReader: settings.wantsJerseyNumbers ? VisionJerseyNumberReader() : nil)
+        var config = Configuration.game(settings)
+        config.sessionLabel = nil
+        try self.init(configuration: config, source: engine, rois: [], storageRoot: storageRoot)
+        self.momentSettings = settings
+    }
+
+    /// End of the game: stop, keep the best moments per the settings, cut their clips, delete the rest.
+    /// Completion on the main queue.
+    public func finishGame(progress: ((String) -> Void)? = nil, completion: @escaping (Result<GameResult, CaptureError>) -> Void) {
+        guard let settings = momentSettings, let directory = storage.session?.directory else {
+            completion(.failure(.sessionNotStarted))
+            return
+        }
+        let moments = storage.savedMoments
+        stop { [weak self] in
+            guard let self else { return }
+            let recorder = self.recorder
+            let plan = GameCurator.plan(moments, settings: settings, recordingStart: recorder?.startTime,
+                                        recordingDuration: recorder?.duration)
+            progress?("keeping \(plan.kept.count) of \(moments.count) moments")
+            var problems: [String]
+            do {
+                problems = try GameCurator.apply(plan, settings: settings, in: directory, fileSystem: DiskFileSystem())
+            } catch let error as CaptureError {
+                return completion(.failure(error))
+            } catch {
+                return completion(.failure(.storageWriteFailed(String(describing: error))))
+            }
+            let photos = settings.output.wantsPhotos ? plan.kept : []
+            guard !plan.clips.isEmpty, let recording = recorder?.url else {
+                return completion(.success(GameResult(directory: directory, photos: photos, clips: [], problems: problems, kept: plan.kept)))
+            }
+            ClipExporter.export(plan.clips, from: recording, to: directory, progress: { done, total in
+                progress?("clip \(done)/\(total)")
+            }) { failures in
+                problems += failures.map { "\($0.key): \($0.value)" }
+                if !settings.keepFullRecording && failures.count < plan.clips.count {
+                    try? FileManager.default.removeItem(at: recording)
+                }
+                let clips = plan.clips.map(\.fileName).filter { failures[$0] == nil }
+                completion(.success(GameResult(directory: directory, photos: photos, clips: clips, problems: problems, kept: plan.kept)))
+            }
+        }
     }
 }
 

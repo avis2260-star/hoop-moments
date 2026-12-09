@@ -34,6 +34,12 @@ public final class FrameExtractor {
 
     public let settings: Settings
     public let rois: [ROI]
+    /// Called on the video queue when analysis slots were missed (analysis still busy).
+    public var onDropped: ((Int) -> Void)?
+    /// Once a load policy drives the pacer, raw thermal notifications are ignored (one decision maker).
+    private var externallyPaced = false
+    /// Analysis image size set by the load policy (guarded by `pacerLock`).
+    private var liveMaxSide: Int?
     public private(set) var pacer: AnalysisPacer
     public let ringBuffer: FrameRingBuffer<PixelBufferFrame>?
     /// Called after a frame entered the ring buffer (on the video queue) — wire to
@@ -63,7 +69,17 @@ public final class FrameExtractor {
 
     public func setThermal(_ level: ThermalLevel) {
         pacerLock.lock(); defer { pacerLock.unlock() }
-        pacer.setThermal(level)
+        if !externallyPaced { pacer.setThermal(level) }
+    }
+
+    /// Load policy decision: analysis rate, analysis image size, pause. Thread-safe.
+    public func applyLoad(analysisFPS: Double, analysisMaxSide: Int, paused: Bool) {
+        pacerLock.lock(); defer { pacerLock.unlock() }
+        externallyPaced = true
+        pacer.setThermal(.nominal)  // heat is already part of the decision
+        pacer.targetFPS = max(0.5, analysisFPS)
+        pacer.paused = paused
+        liveMaxSide = max(240, analysisMaxSide)
     }
 
     /// Call from the camera's video queue for every frame.
@@ -86,9 +102,13 @@ public final class FrameExtractor {
         let busy = analysisBusy
         busyLock.unlock()
         pacerLock.lock()
+        let droppedBefore = pacer.droppedSlots
         let analyse = pacer.shouldAnalyse(at: t, analysisBusy: busy)
+        let dropped = pacer.droppedSlots - droppedBefore
+        let maxSide = liveMaxSide ?? settings.analysisMaxSide
         pacerLock.unlock()
-        guard analyse, let frame = makeAnalysisFrame(pixelBuffer, timestamp: t) else { return }
+        if dropped > 0 { onDropped?(dropped) }
+        guard analyse, let frame = makeAnalysisFrame(pixelBuffer, timestamp: t, maxSide: maxSide) else { return }
 
         busyLock.lock(); analysisBusy = true; busyLock.unlock()
         analysisQueue.async { [weak self] in
@@ -99,14 +119,15 @@ public final class FrameExtractor {
     }
 
     /// Small whole-frame image + ROI crops, copied out of the camera buffer (safe to keep).
-    public func makeAnalysisFrame(_ pb: CVPixelBuffer, timestamp: TimeInterval) -> AnalysisFrame? {
+    public func makeAnalysisFrame(_ pb: CVPixelBuffer, timestamp: TimeInterval, maxSide: Int? = nil) -> AnalysisFrame? {
+        let analysisMaxSide = maxSide ?? settings.analysisMaxSide
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
         let crops = rois.map { ($0.name, PlaneDownscaler.roiRect($0, margin: settings.roiMargin, width: w, height: h)) }
         switch settings.color {
         case .luma:
             guard let result = LumaPlane.withPlane(pb, { plane -> (ImageFrame, [String: ImageFrame]) in
                 let image = PlaneDownscaler.downscale(plane.base, bytesPerRow: plane.bytesPerRow, width: w, height: h,
-                                                      maxSide: settings.analysisMaxSide)
+                                                      maxSide: analysisMaxSide)
                 var regions: [String: ImageFrame] = [:]
                 for (name, rect) in crops where !rect.isEmpty {
                     regions[name] = PlaneDownscaler.downscale(plane.base, bytesPerRow: plane.bytesPerRow, width: w, height: h,
@@ -116,7 +137,7 @@ public final class FrameExtractor {
             }) else { return nil }
             return AnalysisFrame(image: result.0, timestamp: timestamp, sourceWidth: w, sourceHeight: h, regions: result.1)
         case .bgra:
-            guard let image = renderer.render(pb, crop: nil, maxSide: settings.analysisMaxSide) else { return nil }
+            guard let image = renderer.render(pb, crop: nil, maxSide: analysisMaxSide) else { return nil }
             var regions: [String: ImageFrame] = [:]
             for (name, rect) in crops where !rect.isEmpty {
                 regions[name] = renderer.render(pb, crop: rect, maxSide: settings.regionMaxSide)

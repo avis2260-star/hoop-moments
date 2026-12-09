@@ -13,8 +13,17 @@
 //                                          frame ring buffer, best-frame selection, pacing (testable anywhere)
 //  Camera              camera/             AVFoundation: CameraController, FrameExtractor, photo/buffered
 //                                          stills, game recording, AutoCaptureSession (iOS only)
+//  Moments             moments/            pure Swift: MomentSettings, PlayerMomentEngine (shirt colour,
+//                                          jersey number, pose cues), PersonTracker, GameCurator, SetupGuide
 //
-// No UIKit / SwiftUI anywhere in this package.
+// Stage 3 — app state and screens.
+//
+//  AppState            state/              pure Swift: SessionTelemetry, LoadController (heat/battery/time),
+//                                          FramingAdvisor, GameFlow + AppError, SettingsStore
+//  AppUI               ui/                 SwiftUI screens + view models (iOS only)
+//  app/                                    the iOS app target (Xcode project from app/project.yml)
+//
+// No UIKit / SwiftUI outside ui/ (AppUI).
 
 import PackageDescription
 
@@ -27,6 +36,9 @@ let package = Package(
         .library(name: "ReplayValidatorKit", targets: ["ReplayValidatorKit"]),
         .library(name: "Capture", targets: ["Capture"]),
         .library(name: "Camera", targets: ["Camera"]),
+        .library(name: "Moments", targets: ["Moments"]),
+        .library(name: "AppState", targets: ["AppState"]),
+        .library(name: "AppUI", targets: ["AppUI"]),
         .executable(name: "replay-validator", targets: ["ReplayValidatorCLI"]),
     ],
     targets: [
@@ -34,7 +46,11 @@ let package = Package(
         .target(name: "TriggerApple", dependencies: ["Trigger"], path: "trigger/Apple"),
         .target(name: "ReplayValidatorKit", dependencies: ["Trigger"], path: "tools/replay_validator/Kit"),
         .target(name: "Capture", dependencies: ["Trigger"], path: "capture"),
-        .target(name: "Camera", dependencies: ["Capture", "Trigger", "TriggerApple"], path: "camera"),
+        .target(name: "Moments", dependencies: ["Capture", "Trigger"], path: "moments"),
+        .target(name: "Camera", dependencies: ["Capture", "Moments", "Trigger", "TriggerApple"], path: "camera"),
+        .target(name: "AppState", dependencies: ["Capture", "Moments", "Trigger"], path: "state"),
+        .target(name: "AppUI", dependencies: ["AppState", "Camera", "Capture", "Moments", "Trigger", "TriggerApple"], path: "ui",
+                resources: [.copy("Resources/trigger_defaults.json")]),
         .executableTarget(
             name: "ReplayValidatorCLI",
             dependencies: ["ReplayValidatorKit", "Trigger"],
@@ -42,6 +58,8 @@ let package = Package(
         ),
         .testTarget(name: "TriggerTests", dependencies: ["Trigger"], path: "tests/TriggerTests"),
         .testTarget(name: "CaptureTests", dependencies: ["Capture", "Trigger"], path: "tests/CaptureTests"),
+        .testTarget(name: "MomentsTests", dependencies: ["Moments", "Capture", "Trigger"], path: "tests/MomentsTests"),
+        .testTarget(name: "StateTests", dependencies: ["AppState", "Capture", "Moments", "Trigger"], path: "tests/StateTests"),
         .testTarget(
             name: "ReplayValidatorTests",
             dependencies: ["ReplayValidatorKit", "Trigger"],

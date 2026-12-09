@@ -1,0 +1,40 @@
+# Xcode project for the iOS app. Generate it on a Mac (or in CI) with:
+#   brew install xcodegen && cd app && xcodegen
+# then open HoopMoments.xcodeproj. All code lives in the Swift package one folder up.
+name: HoopMoments
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  developmentLanguage: he
+packages:
+  HoopAutoCapture:
+    path: ..
+targets:
+  HoopMoments:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: HoopAutoCapture
+        product: AppUI
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: רגעים
+        CFBundleDevelopmentRegion: he
+        NSCameraUsageDescription: "המצלמה מצלמת את המשחק ובוחרת את הרגעים. שום דבר לא נשלח מהטלפון."
+        NSPhotoLibraryAddUsageDescription: "כדי לשמור את התמונות והקליפים שנבחרו באפליקציית תמונות."
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationLandscapeLeft
+    settings:
+      base:
+        # change to your own identifier before installing on a phone
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.hoopmoments
+        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "0.3.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic

@@ -18,6 +18,10 @@ public final class GameRecorder {
     private var started = false
     private let queue: DispatchQueue  // = the camera's video queue (appends happen there)
     public private(set) var droppedFrames = 0
+    /// Media time of the first recorded frame and of the latest one (map moments to clip times).
+    public private(set) var startTime: TimeInterval?
+    public private(set) var lastTime: TimeInterval?
+    public var duration: TimeInterval? { startTime.flatMap { s in lastTime.map { $0 - s } } }
 
     public init(url: URL, videoQueue: DispatchQueue) {
         self.url = url
@@ -49,10 +53,13 @@ public final class GameRecorder {
     /// Call on the video queue for every frame.
     public func append(_ sampleBuffer: CMSampleBuffer) {
         guard state == .recording, let writer, let input else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         if !started {
-            writer.startSession(atSourceTime: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+            writer.startSession(atSourceTime: pts)
             started = true
+            startTime = CMTimeGetSeconds(pts)
         }
+        lastTime = CMTimeGetSeconds(pts)
         if writer.status == .failed {
             state = .failed(writer.error?.localizedDescription ?? "writer failed")
             return

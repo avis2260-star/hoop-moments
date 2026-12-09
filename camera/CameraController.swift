@@ -20,6 +20,9 @@ public struct CameraSettings: Equatable {
 
     public var resolution: Resolution = .uhd4K
     public var frameRate: Double = 30
+    /// 1 = main wide camera; 2 = main camera 2x (48 MP sensor crop, near-optical quality);
+    /// >= 3.5 = telephoto camera (4x on Pro models), falling back to digital zoom on the main camera.
+    public var zoom: Double = 1
     public var exposure: Exposure = .fastShutter(seconds: 1.0 / 500, maxISO: nil)
     /// Normalized point (landscape sensor coordinates, 0...1, top-left) to focus on — e.g. the ROI centre.
     public var focusPoint: CGPoint? = CGPoint(x: 0.5, y: 0.5)
@@ -136,9 +139,11 @@ public final class CameraController: NSObject {
     // MARK: - Configuration
 
     private func configure() throws {
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+        let tele = settings.zoom >= 3.5 ? AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back) : nil
+        guard let device = tele ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
             throw CaptureError.cameraUnavailable
         }
+        let digitalZoom = tele == nil ? settings.zoom : 1  // the telephoto lens is already "4x"
         self.device = device
         session.beginConfiguration()
         defer { session.commitConfiguration() }
@@ -152,6 +157,11 @@ public final class CameraController: NSObject {
         session.addInput(input)
 
         try selectFormat(device)
+        if digitalZoom > 1 {
+            try withLock(device) {
+                device.videoZoomFactor = min(max(CGFloat(digitalZoom), 1), device.activeFormat.videoMaxZoomFactor)
+            }
+        }
 
         videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
         videoOutput.alwaysDiscardsLateVideoFrames = !settings.deliverEveryFrame

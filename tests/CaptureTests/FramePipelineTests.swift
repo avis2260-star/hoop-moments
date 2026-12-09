@@ -178,6 +178,30 @@ final class AnalysisPacerTests: XCTestCase {
         XCTAssertEqual(analysed(&p, fps: 30, seconds: 2), 4)
     }
 
+    func testPausedAnalysesNothing() {
+        var p = AnalysisPacer(targetFPS: 10)
+        p.paused = true
+        XCTAssertEqual(analysed(&p, fps: 30, seconds: 2), 0)
+        p.paused = false
+        XCTAssertEqual(analysed(&p, fps: 30, seconds: 1), 10)
+    }
+
+    func testDroppedSlotsCountedOncePerSlot() {
+        var p = AnalysisPacer(targetFPS: 10)
+        // analysis takes ~0.25 s: busy for the 7 camera frames after each analysed one
+        var busyUntil = -1.0
+        var analysedCount = 0
+        for i in 0..<30 {
+            let t = Double(i) / 30
+            if p.shouldAnalyse(at: t, analysisBusy: t < busyUntil) {
+                analysedCount += 1
+                busyUntil = t + 0.25
+            }
+        }
+        XCTAssertEqual(analysedCount, 4)
+        XCTAssertEqual(p.droppedSlots, 7, "missed 10 fps slots (~2 per 0.25 s analysis), not every busy camera frame (~20)")
+    }
+
     func testClockResetDoesNotStall() {
         var p = AnalysisPacer(targetFPS: 10)
         XCTAssertTrue(p.shouldAnalyse(at: 500, analysisBusy: false))
