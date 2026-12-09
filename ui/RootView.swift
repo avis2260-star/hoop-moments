@@ -9,7 +9,8 @@ import UIKit
 /// → game (landscape, locked to the tripod side) → results (portrait).
 public struct RootView: View {
     @StateObject private var vm: GameViewModel
-    @State private var showGuide = SetupGuideView.shouldShow
+    @State private var showGuide = false
+    @State private var showSplash = true
     @State private var showSettings = false
     @State private var cameraSetup = false
 
@@ -55,6 +56,19 @@ public struct RootView: View {
             }
         }
         .environment(\.layoutDirection, .rightToLeft)
+        .overlay {
+            if showSplash {
+                SplashView {
+                    withAnimation(.easeOut(duration: 0.35)) { showSplash = false }
+                    // the tips open after the opening animation, not under it
+                    if SetupGuideView.shouldShow {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showGuide = true }
+                    }
+                }
+                .transition(.opacity)
+                .zIndex(1)
+            }
+        }
         .sheet(isPresented: $showGuide) { SetupGuideView(settings: vm.settings) { showGuide = false } }
         .sheet(isPresented: $showSettings) { SettingsScreen(vm: vm) }
     }

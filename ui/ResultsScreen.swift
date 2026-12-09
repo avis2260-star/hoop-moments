@@ -124,13 +124,24 @@ func urls(_ r: GameResult, photos: [SavedMoment], clips: [String]) -> [URL] {
     photos.map { r.directory.appendingPathComponent($0.fileName) } + clips.map { r.directory.appendingPathComponent($0) }
 }
 
+/// A number that counts up when the results appear.
 struct Stat: View {
     let value: Int
     let label: String
+    @State private var shown = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         VStack(alignment: .leading) {
-            Text("\(value)").font(.largeTitle.bold().monospacedDigit())
+            Text("\(shown)").font(.largeTitle.bold().monospacedDigit())
+                .contentTransition(.numericText())
             Text(label).font(.footnote).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(value) \(label)")
+        .onAppear {
+            guard !reduceMotion else { shown = value; return }
+            withAnimation(.spring(response: 0.7, dampingFraction: 0.8).delay(0.2)) { shown = value }
         }
     }
 }

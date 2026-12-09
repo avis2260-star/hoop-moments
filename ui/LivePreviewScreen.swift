@@ -153,6 +153,8 @@ struct OverlayLayer: View {
 public struct LivePreviewScreen: View {
     @ObservedObject var vm: GameViewModel
     @State private var confirmFinish = false
+    @State private var shutter = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(vm: GameViewModel) {
         self.vm = vm
@@ -181,7 +183,18 @@ public struct LivePreviewScreen: View {
                     bottomBar
                 }
                 .padding()
+                // shutter: the screen edge flashes briefly on every saved photo
+                RoundedRectangle(cornerRadius: 24)
+                    .strokeBorder(.white, lineWidth: 6)
+                    .opacity(shutter)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
             }
+        }
+        .onChange(of: vm.telemetry.photosSaved) { _ in
+            guard !reduceMotion else { return }
+            shutter = 0.9
+            withAnimation(.easeOut(duration: 0.45)) { shutter = 0 }
         }
         .contentShape(Rectangle())
         .onTapGesture { vm.userInteracted() }
@@ -200,6 +213,8 @@ public struct LivePreviewScreen: View {
     private var statusBar: some View {
         HStack(spacing: 8) {
             Chip(text: "\(vm.telemetry.photosSaved)", symbol: "photo.on.rectangle", tint: .orange)
+                .contentTransition(.numericText())
+                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: vm.telemetry.photosSaved)
                 .accessibilityLabel("\(vm.telemetry.photosSaved) תמונות צולמו")
             Chip(text: vm.triggerState.label, symbol: triggerSymbol, tint: triggerTint)
             Spacer()
