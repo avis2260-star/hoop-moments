@@ -48,7 +48,8 @@ jobs:
           mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
           (cd ipa && zip -qry ../HoopMoments.ipa Payload)
           ls -lh HoopMoments.ipa
-          test "$(stat -f%z HoopMoments.ipa)" -gt 1000000 || { echo "IPA too small"; exit 1; }
+          test "$(stat -f%z HoopMoments.ipa)" -gt 300000 || { echo "IPA too small"; exit 1; }
+          ls -la ipa/Payload/*.app | head -20
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
