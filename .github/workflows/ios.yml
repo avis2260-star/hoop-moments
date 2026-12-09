@@ -11,20 +11,20 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash  # = bash -eo pipefail: a failed xcodebuild fails the step even through xcpretty
     steps:
       - uses: actions/checkout@v4
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_16.4.app || true
 
-      - name: Package tests (macOS)
-        run: swift test
-
       - name: Build package for iOS
         run: |
           xcodebuild build -scheme HoopAutoCapture-Package \
             -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO | xcpretty || exit ${PIPESTATUS[0]}
+            CODE_SIGNING_ALLOWED=NO | xcpretty
 
       - name: Generate Xcode project
         run: brew install xcodegen && cd app && xcodegen
@@ -34,7 +34,7 @@ jobs:
           cd app
           xcodebuild build -project HoopMoments.xcodeproj -scheme HoopMoments \
             -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO | xcpretty || exit ${PIPESTATUS[0]}
+            CODE_SIGNING_ALLOWED=NO | xcpretty
 
       # Unsigned IPA for sideloading (Sideloadly / AltStore sign it with your Apple ID on install).
       - name: Build unsigned IPA (device)
@@ -42,11 +42,13 @@ jobs:
           cd app
           xcodebuild build -project HoopMoments.xcodeproj -scheme HoopMoments -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | xcpretty || exit ${PIPESTATUS[0]}
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | xcpretty
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP" || { echo "no .app built"; exit 1; }
           mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
           (cd ipa && zip -qry ../HoopMoments.ipa Payload)
           ls -lh HoopMoments.ipa
+          test "$(stat -f%z HoopMoments.ipa)" -gt 1000000 || { echo "IPA too small"; exit 1; }
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
@@ -54,3 +56,7 @@ jobs:
           name: HoopMoments-ipa
           path: app/HoopMoments.ipa
           retention-days: 30
+
+      # last: slow (~8 min); compile errors above show up first
+      - name: Package tests (macOS)
+        run: swift test

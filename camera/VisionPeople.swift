@@ -18,7 +18,7 @@ public final class VisionPersonDetector: PersonDetector {
         self.minJointConfidence = minJointConfidence
     }
 
-    static let joints: [(Joint, VNHumanBodyPoseObservation.JointName)] = [
+    static let joints: [(Moments.Joint, VNHumanBodyPoseObservation.JointName)] = [
         (.nose, .nose),
         (.leftShoulder, .leftShoulder), (.rightShoulder, .rightShoulder),
         (.leftElbow, .leftElbow), (.rightElbow, .rightElbow),
@@ -35,11 +35,11 @@ public final class VisionPersonDetector: PersonDetector {
         let w = Double(frame.width), h = Double(frame.height)
         return (request.results ?? []).compactMap { observation in
             guard let points = try? observation.recognizedPoints(.all) else { return nil }
-            var keypoints: [Joint: Keypoint] = [:]
+            var keypoints: [Moments.Joint: Moments.Keypoint] = [:]
             for (joint, name) in Self.joints {
                 guard let p = points[name], p.confidence >= minJointConfidence else { continue }
                 // Vision: normalized, bottom-left origin
-                keypoints[joint] = Keypoint(x: Double(p.location.x) * w, y: (1 - Double(p.location.y)) * h, confidence: Double(p.confidence))
+                keypoints[joint] = Moments.Keypoint(x: Double(p.location.x) * w, y: (1 - Double(p.location.y)) * h, confidence: Double(p.confidence))
             }
             guard let box = PersonObservation.boxFromKeypoints(keypoints) else { return nil }
             return PersonObservation(box: box, keypoints: keypoints, confidence: Double(observation.confidence))

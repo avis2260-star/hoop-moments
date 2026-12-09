@@ -3,6 +3,7 @@ import Camera
 import MessageUI
 import Moments
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// Messages composer with the parent's number, the text and the attachments filled in.
@@ -108,7 +109,7 @@ struct ParentSendingSection: View {
             .ignoresSafeArea()
         }
         .sheet(item: $sharing) { message in
-            ShareSheet(items: [message.text] + message.attachments.map { directory.appendingPathComponent($0) }) {
+            ShareSheet(items: [message.text as Any] + message.attachments.map { directory.appendingPathComponent($0) as Any }) {
                 vm.sentToParents.insert(message.player.number)
                 sharing = nil
             }

@@ -6,6 +6,7 @@ import Capture
 import Moments
 import Photos
 import SwiftUI
+import UIKit
 
 /// End of the game: what the app chose, per-player albums, save to Photos, share.
 public struct ResultsScreen: View {

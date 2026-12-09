@@ -4,6 +4,7 @@ import Camera
 import Capture
 import Moments
 import SwiftUI
+import UIKit
 import Trigger
 
 /// Settings in the user's language (who, how many, what) + the team list, the court, and an
@@ -263,8 +264,8 @@ struct RosterEditor: View {
                                 TextField("שם מלא", text: $player.name)
                             }
                             TextField("טלפון של הורה", text: Binding(
-                                get: { player.parentPhone ?? "" },
-                                set: { player.parentPhone = $0.isEmpty ? nil : $0 }))
+                                get: { $player.wrappedValue.parentPhone ?? "" },
+                                set: { $player.wrappedValue.parentPhone = $0.isEmpty ? nil : $0 }))
                                 .keyboardType(.phonePad)
                                 .font(.footnote)
                                 .padding(.leading, 44)
