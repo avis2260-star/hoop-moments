@@ -8,36 +8,80 @@ import SwiftUI
 import Trigger
 import UIKit
 
-/// Live camera picture (AVCaptureVideoPreviewLayer) — aspect-fit, so normalized overlays line up.
+/// Live camera picture (AVCaptureVideoPreviewLayer). `fill` = whole screen (edges of the 16:9 picture
+/// cropped, the default); otherwise the whole picture with bars (marking the court).
+/// The picture is rotated with the interface; `onOrientation` reports landscape-side changes.
 public struct CameraPreview: UIViewRepresentable {
     public let session: AVCaptureSession?
+    public var fill: Bool
+    public var onOrientation: ((UIInterfaceOrientation) -> Void)?
 
-    public init(session: AVCaptureSession?) {
+    public init(session: AVCaptureSession?, fill: Bool = true, onOrientation: ((UIInterfaceOrientation) -> Void)? = nil) {
         self.session = session
+        self.fill = fill
+        self.onOrientation = onOrientation
     }
 
     public final class PreviewView: UIView {
         override public class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        var onOrientation: ((UIInterfaceOrientation) -> Void)?
+        private var lastOrientation: UIInterfaceOrientation?
+
+        override public func layoutSubviews() {
+            super.layoutSubviews()
+            updateRotation()
+        }
+
+        func updateRotation() {
+            guard let o = window?.windowScene?.interfaceOrientation, o != .unknown else { return }
+            if let c = previewLayer.connection {
+                let angle: CGFloat
+                switch o {
+                case .landscapeRight: angle = 0
+                case .landscapeLeft: angle = 180
+                case .portraitUpsideDown: angle = 270
+                default: angle = 90
+                }
+                if #available(iOS 17.0, *) {
+                    if c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
+                } else if c.isVideoOrientationSupported {
+                    c.videoOrientation = AVCaptureVideoOrientation(rawValue: o.rawValue) ?? .landscapeRight
+                }
+            }
+            if o != lastOrientation {
+                lastOrientation = o
+                onOrientation?(o)
+            }
+        }
     }
 
     public func makeUIView(context: Context) -> PreviewView {
         let v = PreviewView()
         v.backgroundColor = .black
-        v.previewLayer.videoGravity = .resizeAspect
+        v.previewLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         v.previewLayer.session = session
+        v.onOrientation = onOrientation
         return v
     }
 
     public func updateUIView(_ v: PreviewView, context: Context) {
-        if v.previewLayer.session !== session { v.previewLayer.session = session }
+        v.previewLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        v.onOrientation = onOrientation
+        if v.previewLayer.session !== session {
+            v.previewLayer.session = session
+            v.updateRotation()
+        }
     }
 }
 
-/// Frame of a 16:9 picture fitted into `size` (where the aspect-fit preview actually draws).
-func fittedRect(in size: CGSize, aspect: CGFloat = 16.0 / 9.0) -> CGRect {
-    let w = min(size.width, size.height * aspect)
-    let h = w / aspect
+/// Where the 16:9 camera picture is drawn inside `size`: aspect-fill (may extend past the screen) or fit.
+func pictureRect(in size: CGSize, fill: Bool = true, aspect: CGFloat = 16.0 / 9.0) -> CGRect {
+    var w = size.width, h = size.width / aspect
+    if fill ? h < size.height : h > size.height {
+        h = size.height
+        w = h * aspect
+    }
     return CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
 }
 
@@ -46,10 +90,11 @@ struct OverlayLayer: View {
     var court: CourtArea?
     var roi: BoundingBox?
     var people: [CGRect] = []
+    var fill = true
 
     var body: some View {
         GeometryReader { geo in
-            let r = fittedRect(in: geo.size)
+            let r = pictureRect(in: geo.size, fill: fill)
             ZStack(alignment: .topLeading) {
                 if let court, court.corners.count >= 3 {
                     Path { p in
@@ -113,7 +158,9 @@ public struct LivePreviewScreen: View {
         .contentShape(Rectangle())
         .onTapGesture { vm.userInteracted() }
         .environment(\.layoutDirection, .rightToLeft)
-        .statusBarHidden(dimmed)
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
+        .onAppear { AppOrientation.lockCurrentLandscapeSide() }
         .confirmationDialog("לסיים את הצילום?", isPresented: $confirmFinish, titleVisibility: .visible) {
             Button("סיים ובחר את הרגעים", role: .destructive) { vm.finishGame() }
             Button("המשך לצלם", role: .cancel) {}

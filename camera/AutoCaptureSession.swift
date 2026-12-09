@@ -230,10 +230,12 @@ public struct GameResult {
 
 extension AutoCaptureSession {
     /// Session for a game: Vision people + pose, shirt colour, jersey number (player mode).
-    public convenience init(game settings: MomentSettings, storageRoot: URL? = nil) throws {
+    public convenience init(game settings: MomentSettings, orientation: CaptureOrientation = .landscapeRight,
+                            storageRoot: URL? = nil) throws {
         let engine = try PlayerMomentEngine(settings: settings, detector: VisionPersonDetector(),
                                             numberReader: settings.wantsJerseyNumbers ? VisionJerseyNumberReader() : nil)
         var config = Configuration.game(settings)
+        config.camera.orientation = orientation
         config.sessionLabel = nil
         try self.init(configuration: config, source: engine, rois: [], storageRoot: storageRoot)
         self.momentSettings = settings

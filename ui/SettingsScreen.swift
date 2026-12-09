@@ -290,9 +290,9 @@ struct CourtEditor: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            CameraPreview(session: vm.activeCaptureSession).ignoresSafeArea()
+            CameraPreview(session: vm.activeCaptureSession, fill: false).ignoresSafeArea()
             GeometryReader { geo in
-                let r = fittedRect(in: geo.size)
+                let r = pictureRect(in: geo.size, fill: false)
                 ZStack {
                     Path { p in
                         p.addLines(corners.map { CGPoint(x: r.minX + $0.x * r.width, y: r.minY + $0.y * r.height) })

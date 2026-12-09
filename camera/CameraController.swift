@@ -4,6 +4,15 @@ import Capture
 import Foundation
 
 /// Camera settings for a phone on a tripod in a gym.
+/// Which way the phone lies on the tripod (interface orientation). Frames and the recording are rotated
+/// to match, so people are upright for analysis whichever side the phone is turned to.
+public enum CaptureOrientation: Equatable, Sendable {
+    case landscapeRight, landscapeLeft
+
+    /// `AVCaptureConnection.videoRotationAngle` (0 = sensor native = interface landscape right).
+    public var rotationAngle: CGFloat { self == .landscapeRight ? 0 : 180 }
+}
+
 public struct CameraSettings: Equatable {
     public enum Resolution: Equatable { case uhd4K, hd1080 }
 
@@ -32,6 +41,7 @@ public struct CameraSettings: Equatable {
     public var enablePhotoOutput = false
     /// true when every frame matters (continuous recording); false lets the camera drop late frames.
     public var deliverEveryFrame = false
+    public var orientation: CaptureOrientation = .landscapeRight
 
     public init() {}
 }
@@ -127,6 +137,30 @@ public final class CameraController: NSObject {
         }
     }
 
+    /// Orientation in use (changes with `setOrientation`).
+    public private(set) var currentOrientation: CaptureOrientation = .landscapeRight
+
+    /// Phone turned to the other landscape side before the game: rotate frames (and photos) to match.
+    public func setOrientation(_ orientation: CaptureOrientation) {
+        sessionQueue.async {
+            guard orientation != self.currentOrientation else { return }
+            self.currentOrientation = orientation
+            for output in [self.videoOutput as AVCaptureOutput] + (self.photoOutput.map { [$0 as AVCaptureOutput] } ?? []) {
+                if let c = output.connection(with: .video) { Self.apply(orientation, to: c) }
+            }
+        }
+    }
+
+    static func apply(_ orientation: CaptureOrientation, to connection: AVCaptureConnection) {
+        if #available(iOS 17.0, *) {
+            if connection.isVideoRotationAngleSupported(orientation.rotationAngle) {
+                connection.videoRotationAngle = orientation.rotationAngle
+            }
+        } else if connection.isVideoOrientationSupported {
+            connection.videoOrientation = orientation == .landscapeRight ? .landscapeRight : .landscapeLeft
+        }
+    }
+
     public func stop(_ completion: (() -> Void)? = nil) {
         sessionQueue.async {
             self.wantsRunning = false
@@ -171,6 +205,8 @@ public final class CameraController: NSObject {
         if let connection = videoOutput.connection(with: .video), connection.isVideoStabilizationSupported {
             connection.preferredVideoStabilizationMode = .off  // tripod: stabilisation only adds latency and crop
         }
+        currentOrientation = settings.orientation
+        if let connection = videoOutput.connection(with: .video) { Self.apply(settings.orientation, to: connection) }
 
         if settings.enablePhotoOutput {
             let photo = AVCapturePhotoOutput()
@@ -185,6 +221,7 @@ public final class CameraController: NSObject {
                 if photo.isResponsiveCaptureSupported { photo.isResponsiveCaptureEnabled = true }
             }
             photoOutput = photo
+            if let c = photo.connection(with: .video) { Self.apply(settings.orientation, to: c) }
         }
         observe(device)
     }

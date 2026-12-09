@@ -95,6 +95,7 @@ public final class GameViewModel: ObservableObject {
     private var ticker: AnyCancellable?
     private var lastInteraction = Date()
     private var lastSavedWall: Date?
+    private var gameOrientation: CaptureOrientation = .landscapeRight
 
     /// Dim the screen after this long without a touch during the game.
     public var dimAfter: TimeInterval = 60
@@ -142,6 +143,7 @@ public final class GameViewModel: ObservableObject {
         var cam = CameraSettings()
         cam.zoom = settings.lens.zoom
         cam.lockAfterSettling = false
+        cam.orientation = AppOrientation.captureOrientation
         let camera = CameraController(settings: cam)
         var ex = FrameExtractor.Settings()
         ex.color = .bgra
@@ -185,8 +187,22 @@ public final class GameViewModel: ObservableObject {
         camera.stop { done?() }
     }
 
+    /// The phone was turned (setup screen): keep frames upright for detection.
+    public func interfaceOrientationChanged(_ o: UIInterfaceOrientation) {
+        guard o.isLandscape else { return }
+        previewCamera?.setOrientation(o == .landscapeLeft ? .landscapeLeft : .landscapeRight)
+    }
+
+    /// Leaving the camera setup for the home screen.
+    public func leaveCameraSetup() {
+        advisor = FramingAdvisor()
+        previewPeople = []
+        stopPreview()
+    }
+
     /// Lens changed in settings: restart the preview with the new zoom.
     public func lensChanged() {
+        guard previewCamera != nil else { return }  // home screen: the camera starts at setup
         advisor = FramingAdvisor()
         stopPreview { [weak self] in self?.startPreview() }
     }
@@ -222,6 +238,8 @@ public final class GameViewModel: ObservableObject {
     public func startGame() {
         guard flow.send(.start) else { return }
         saveSettings()
+        AppOrientation.lockCurrentLandscapeSide()  // the tripod side, for the whole game
+        gameOrientation = AppOrientation.captureOrientation
         stopPreview { [weak self] in self?.launchSession() }
     }
 
@@ -230,13 +248,14 @@ public final class GameViewModel: ObservableObject {
             let session: AutoCaptureSession
             switch mode {
             case .players:
-                session = try AutoCaptureSession(game: settings)
+                session = try AutoCaptureSession(game: settings, orientation: gameOrientation)
             case .hoop:
                 let config = try store.triggerConfig()
                 let engine = try TriggerEngine.makeForDevice(config: config)
                 var c = AutoCaptureSession.Configuration()
                 c.policy = CaptureManager.Policy(cooldown: config.cooldownSeconds, maxCaptures: settings.photoCount)
                 c.camera.zoom = settings.lens.zoom
+                c.camera.orientation = gameOrientation
                 session = try AutoCaptureSession(configuration: c, source: TriggerMomentSource(engine: engine), rois: config.rois)
             }
             telemetrySink.reset()
@@ -430,7 +449,6 @@ public final class GameViewModel: ObservableObject {
         sentToParents = []
         flow.send(.newGame)
         advisor = FramingAdvisor()
-        startPreview()
     }
 
     /// Preview layer source for the live screen: the game's camera while running, else the setup camera.
