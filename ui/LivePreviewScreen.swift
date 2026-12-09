@@ -143,6 +143,8 @@ struct OverlayLayer: View {
             }
         }
         .allowsHitTesting(false)
+        // picture coordinates are physical: never mirror them for right-to-left text
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 

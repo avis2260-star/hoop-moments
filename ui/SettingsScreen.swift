@@ -13,7 +13,6 @@ public struct SettingsScreen: View {
     @ObservedObject var vm: GameViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var showRoster = false
-    @State private var showCourt = false
     @State private var confirmReset = false
 
     public init(vm: GameViewModel) {
@@ -31,8 +30,11 @@ public struct SettingsScreen: View {
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: vm.settings.lens) { _ in vm.lensChanged() }
-                    Button { showCourt = true } label: {
+                    HStack {
                         LabeledContent("אזור המגרש", value: vm.settings.court == nil ? "כל הפריים" : "מסומן")
+                        if vm.settings.court != nil {
+                            Button("נקה", role: .destructive) { vm.settings.court = nil }.buttonStyle(.borderless)
+                        }
                     }
                     Stepper(value: $vm.settings.expectedMinutes, in: 20...150, step: 5) {
                         LabeledContent("אורך משחק משוער", value: "\(Int(vm.settings.expectedMinutes)) דק׳")
@@ -58,7 +60,6 @@ public struct SettingsScreen: View {
                 }
             }
             .sheet(isPresented: $showRoster) { RosterEditor(roster: $vm.settings.roster) }
-            .fullScreenCover(isPresented: $showCourt) { CourtEditor(vm: vm) }
             .confirmationDialog("לחזור לערכי ברירת המחדל?", isPresented: $confirmReset) {
                 Button("אפס הגדרות מתקדמות", role: .destructive) { vm.resetAdvanced() }
             }
@@ -278,75 +279,6 @@ struct RosterEditor: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("סיום") { dismiss() } } }
         }
         .environment(\.layoutDirection, .rightToLeft)
-    }
-}
-
-/// Mark the playing area: drag four corners over the live picture. People outside are never chosen.
-struct CourtEditor: View {
-    @ObservedObject var vm: GameViewModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var corners: [CGPoint] = []
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            CameraPreview(session: vm.activeCaptureSession, fill: false).ignoresSafeArea()
-            GeometryReader { geo in
-                let r = pictureRect(in: geo.size, fill: false)
-                ZStack {
-                    Path { p in
-                        p.addLines(corners.map { CGPoint(x: r.minX + $0.x * r.width, y: r.minY + $0.y * r.height) })
-                        p.closeSubpath()
-                    }
-                    .fill(.green.opacity(0.15))
-                    .overlay(Path { p in
-                        p.addLines(corners.map { CGPoint(x: r.minX + $0.x * r.width, y: r.minY + $0.y * r.height) })
-                        p.closeSubpath()
-                    }.stroke(.green, lineWidth: 2))
-                    ForEach(corners.indices, id: \.self) { i in
-                        Circle()
-                            .fill(.green)
-                            .frame(width: 30, height: 30)
-                            .position(x: r.minX + corners[i].x * r.width, y: r.minY + corners[i].y * r.height)
-                            .gesture(DragGesture().onChanged { g in
-                                corners[i] = CGPoint(x: min(max((g.location.x - r.minX) / r.width, 0), 1),
-                                                     y: min(max((g.location.y - r.minY) / r.height, 0), 1))
-                            })
-                            .accessibilityLabel("פינה \(i + 1)")
-                    }
-                }
-            }
-            .ignoresSafeArea()
-            VStack {
-                Text("גררו את 4 הפינות לקצוות אזור המשחק (כולל הסל). ספסל וקהל יישארו בחוץ.")
-                    .font(.subheadline)
-                    .padding(10)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-                Spacer()
-                HStack {
-                    Button("כל הפריים") {
-                        vm.settings.court = nil
-                        dismiss()
-                    }
-                    Spacer()
-                    Button("ביטול", role: .cancel) { dismiss() }
-                    Button("שמור") {
-                        vm.settings.court = CourtArea(corners: corners.map { Point(x: $0.x, y: $0.y) })
-                        dismiss()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.green)
-                }
-                .padding()
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-            }
-            .padding()
-        }
-        .environment(\.layoutDirection, .rightToLeft)
-        .onAppear {
-            corners = vm.settings.court?.corners.map { CGPoint(x: $0.x, y: $0.y) }
-                ?? [CGPoint(x: 0.15, y: 0.35), CGPoint(x: 0.85, y: 0.35), CGPoint(x: 0.98, y: 0.95), CGPoint(x: 0.02, y: 0.95)]
-        }
     }
 }
 

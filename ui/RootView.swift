@@ -149,7 +149,7 @@ private struct Row: View {
 /// Landscape camera setup: full-screen live picture, people boxes, the framing meter, tap a player for
 /// the shirt colour; mark the hoop, the scoreboard and the court; then start.
 struct SetupScreen: View {
-    enum MarkMode: Equatable { case none, hoop, scoreOurs, scoreTheirs }
+    enum MarkMode: Equatable { case none, hoop, scoreOurs, scoreTheirs, court }
 
     @ObservedObject var vm: GameViewModel
     @Binding var showGuide: Bool
@@ -157,19 +157,21 @@ struct SetupScreen: View {
     let back: () -> Void
     @State private var pickMessage: String?
     @State private var mode: MarkMode = .none
-    @State private var showCourt = false
+    @State private var corners: [CGPoint] = []
     @State private var drag: (CGPoint, CGPoint)?
     @State private var draftOurs: BoundingBox?
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            CameraPreview(session: vm.activeCaptureSession) { vm.interfaceOrientationChanged($0) }.ignoresSafeArea()
-            OverlayLayer(court: vm.settings.court, people: mode == .none ? vm.previewPeople : [],
-                         hoop: vm.settings.hoop, scoreboard: shownScoreboard)
+            // court marking shows the whole picture (fit) on the same camera view: corners may be at its edges
+            CameraPreview(session: vm.activeCaptureSession, fill: mode != .court) { vm.interfaceOrientationChanged($0) }
+                .ignoresSafeArea()
+            OverlayLayer(court: mode == .court ? nil : vm.settings.court, people: mode == .none ? vm.previewPeople : [],
+                         fill: mode != .court, hoop: vm.settings.hoop, scoreboard: shownScoreboard)
                 .ignoresSafeArea()
             GeometryReader { geo in
-                let r = pictureRect(in: geo.size)
+                let r = pictureRect(in: geo.size, fill: mode != .court)
                 ZStack(alignment: .topLeading) {
                     Color.clear.contentShape(Rectangle())
                         .onTapGesture { location in tapped(normalized(location, r)) }
@@ -183,9 +185,13 @@ struct SetupScreen: View {
                             .offset(x: min(a.x, b.x), y: min(a.y, b.y))
                             .allowsHitTesting(false)
                     }
+                    if mode == .court { courtHandles(r) }
                 }
+                .coordinateSpace(name: "picture")
             }
             .ignoresSafeArea()
+            // touches and drawings are in picture coordinates: never mirrored for right-to-left
+            .environment(\.layoutDirection, .leftToRight)
             VStack(spacing: 10) {
                 topBar
                 if mode == .none {
@@ -199,7 +205,6 @@ struct SetupScreen: View {
         }
         .statusBarHidden(true)
         .onAppear { vm.startPreview() }
-        .fullScreenCover(isPresented: $showCourt) { CourtEditor(vm: vm).onDisappear { vm.saveSettings() } }
     }
 
     // MARK: - Bars
@@ -216,7 +221,11 @@ struct SetupScreen: View {
                 draftOurs = nil
                 mode = .scoreOurs
             }
-            markButton("מגרש", symbol: "sportscourt", done: vm.settings.court != nil) { showCourt = true }
+            markButton("מגרש", symbol: "sportscourt", done: vm.settings.court != nil) {
+                corners = vm.settings.court?.corners.map { CGPoint(x: $0.x, y: $0.y) }
+                    ?? [CGPoint(x: 0.15, y: 0.35), CGPoint(x: 0.85, y: 0.35), CGPoint(x: 0.98, y: 0.95), CGPoint(x: 0.02, y: 0.95)]
+                mode = .court
+            }
             Spacer()
             Circle().fill(Color(hex: vm.settings.subject.color) ?? .orange).frame(width: 26, height: 26)
                 .overlay(Circle().stroke(.white, lineWidth: 2))
@@ -264,10 +273,19 @@ struct SetupScreen: View {
                 Button { resizeHoop(1 / 1.15) } label: { Image(systemName: "minus.circle") }.accessibilityLabel("הקטן")
                 Button { resizeHoop(1.15) } label: { Image(systemName: "plus.circle") }.accessibilityLabel("הגדל")
             }
-            Button("מחק", role: .destructive) {
-                if mode == .hoop { vm.settings.hoop = nil } else { vm.settings.scoreboard = nil; draftOurs = nil; mode = .scoreOurs }
+            if mode == .court {
+                Button("כל הפריים") {
+                    vm.settings.court = nil
+                    vm.saveSettings()
+                    mode = .none
+                }
+            } else {
+                Button("מחק", role: .destructive) {
+                    if mode == .hoop { vm.settings.hoop = nil } else { vm.settings.scoreboard = nil; draftOurs = nil; mode = .scoreOurs }
+                }
             }
             Button("סיום") {
+                if mode == .court { vm.settings.court = CourtArea(corners: corners.map { Point(x: $0.x, y: $0.y) }) }
                 vm.saveSettings()
                 mode = .none
                 drag = nil
@@ -286,6 +304,7 @@ struct SetupScreen: View {
         case .hoop: return vm.settings.hoop == nil ? "לחצו על מרכז הטבעת" : "אפשר ללחוץ שוב להזזה, ו-+/− לגודל הטבעת"
         case .scoreOurs: return "גררו מלבן סביב הניקוד של הקבוצה שלכם"
         case .scoreTheirs: return "עכשיו גררו מלבן סביב הניקוד של היריבה"
+        case .court: return "גררו את 4 הפינות לקצוות אזור המשחק (כולל הסל)"
         case .none: return ""
         }
     }
@@ -299,7 +318,7 @@ struct SetupScreen: View {
         switch mode {
         case .scoreOurs: return nil
         case .scoreTheirs: return draftOurs.map { ScoreboardMark(ours: $0, theirs: BoundingBox(x: 0, y: 0, width: 0, height: 0)) }
-        case .none, .hoop: return vm.settings.scoreboard
+        case .none, .hoop, .court: return vm.settings.scoreboard
         }
     }
 
@@ -313,8 +332,33 @@ struct SetupScreen: View {
             pickMessage = vm.pickShirt(at: CGPoint(x: p.x, y: p.y)) ? "צבע החולצה נבחר" : nil
         case .hoop:
             vm.settings.hoop = HoopMark(center: p, width: vm.settings.hoop?.width ?? 0.035)
-        case .scoreOurs, .scoreTheirs:
+        case .scoreOurs, .scoreTheirs, .court:
             break
+        }
+    }
+
+    /// Court polygon with four draggable corners (drag measured in the picture's coordinate space).
+    @ViewBuilder private func courtHandles(_ r: CGRect) -> some View {
+        let pts = corners.map { CGPoint(x: r.minX + $0.x * r.width, y: r.minY + $0.y * r.height) }
+        Path { p in
+            p.addLines(pts)
+            p.closeSubpath()
+        }
+        .fill(.green.opacity(0.15))
+        .overlay(Path { p in p.addLines(pts); p.closeSubpath() }.stroke(.green, lineWidth: 2))
+        .allowsHitTesting(false)
+        ForEach(corners.indices, id: \.self) { i in
+            Circle()
+                .fill(.green)
+                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .frame(width: 34, height: 34)
+                .contentShape(Circle().inset(by: -12))  // easier to grab
+                .position(pts[i])
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("picture")).onChanged { g in
+                    corners[i] = CGPoint(x: min(max((g.location.x - r.minX) / r.width, 0), 1),
+                                         y: min(max((g.location.y - r.minY) / r.height, 0), 1))
+                })
+                .accessibilityLabel("פינה \(i + 1)")
         }
     }
 
