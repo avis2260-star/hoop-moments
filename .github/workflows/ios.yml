@@ -35,3 +35,22 @@ jobs:
           xcodebuild build -project HoopMoments.xcodeproj -scheme HoopMoments \
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO | xcpretty || exit ${PIPESTATUS[0]}
+
+      # Unsigned IPA for sideloading (Sideloadly / AltStore sign it with your Apple ID on install).
+      - name: Build unsigned IPA (device)
+        run: |
+          cd app
+          xcodebuild build -project HoopMoments.xcodeproj -scheme HoopMoments -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | xcpretty || exit ${PIPESTATUS[0]}
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry ../HoopMoments.ipa Payload)
+          ls -lh HoopMoments.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: HoopMoments-ipa
+          path: app/HoopMoments.ipa
+          retention-days: 30
