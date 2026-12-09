@@ -69,7 +69,11 @@ public enum BestFrameSelector {
             for y in 1..<(h - 1) {
                 for x in 1..<(w - 1) {
                     let i = y * w + x
-                    let lap = Double(Int(p[i - 1]) + Int(p[i + 1]) + Int(p[i - w]) + Int(p[i + w]) - 4 * Int(p[i]))
+                    let left = Int(p[i - 1]), right = Int(p[i + 1])
+                    let up = Int(p[i - w]), down = Int(p[i + w])
+                    let centre: Int = 4 * Int(p[i])
+                    let neighbours: Int = left + right + up + down
+                    let lap = Double(neighbours - centre)
                     sum += lap
                     sumSq += lap * lap
                 }
