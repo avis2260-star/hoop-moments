@@ -38,7 +38,9 @@ public enum CaptureMode: String, CaseIterable, Identifiable {
 /// already arrives on the main queue (background work hops back with DispatchQueue.main).
 public final class GameViewModel: ObservableObject {
     // settings
-    @Published public var settings: MomentSettings
+    @Published public var settings: MomentSettings {
+        didSet { boardBox.value = settings.scoreboard }
+    }
     @Published public var advanced: AdvancedTriggerSettings
     @Published public var mode: CaptureMode = .players
     @Published public var settingsError: String?
@@ -53,6 +55,8 @@ public final class GameViewModel: ObservableObject {
     /// People seen in the preview, normalized boxes (for the overlay and tap-to-pick).
     @Published public private(set) var previewPeople: [CGRect] = []
     @Published public var markingCourt = false
+    /// Live scoreboard reading during setup (to check the boxes are right).
+    @Published public private(set) var scoreReading: (ours: Int?, theirs: Int?)?
 
     // running game
     @Published public private(set) var telemetry = SessionTelemetry.Snapshot()
@@ -96,6 +100,8 @@ public final class GameViewModel: ObservableObject {
     private var lastInteraction = Date()
     private var lastSavedWall: Date?
     private var gameOrientation: CaptureOrientation = .landscapeRight
+    /// Scoreboard marks for the video/vision queues (settings live on the main thread).
+    private let boardBox = LockedBox<ScoreboardMark?>(nil)
 
     /// Dim the screen after this long without a touch during the game.
     public var dimAfter: TimeInterval = 60
@@ -106,6 +112,7 @@ public final class GameViewModel: ObservableObject {
         settings = store.loadMomentSettings()
         advanced = (try? store.advancedSettings()) ?? AdvancedTriggerSettings(config: .default)
         loadController.ecoMode = advanced.ecoMode
+        boardBox.value = settings.scoreboard
     }
 
     /// App wiring: settings in Application Support, defaults from the bundled config.
@@ -155,16 +162,26 @@ public final class GameViewModel: ObservableObject {
         var last = -1.0
         var visionBusy = false
         let visionQueue = self.visionQueue
+        let boardBox = self.boardBox
+        let scoreReader = VisionScoreReader()
         camera.onFrame = { [weak self] buffer in
             let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(buffer))
             guard !visionBusy, t - last >= 0.5 || t < last, let pb = CMSampleBufferGetImageBuffer(buffer),
                   let frame = extractor.makeAnalysisFrame(pb, timestamp: t) else { return }
             last = t
             visionBusy = true
+            let board = boardBox.value
             visionQueue.async {
                 let people = (try? VisionPersonDetector().detect(in: frame.image)) ?? []
+                let reading = board.map { b in
+                    (ours: frame.image.cropped(normalized: b.ours).flatMap(scoreReader.readScore),
+                     theirs: frame.image.cropped(normalized: b.theirs).flatMap(scoreReader.readScore))
+                }
                 camera.videoQueue.async { visionBusy = false }
-                DispatchQueue.main.async { self?.previewAnalysed(frame, people: people) }
+                DispatchQueue.main.async {
+                    self?.previewAnalysed(frame, people: people)
+                    self?.scoreReading = reading
+                }
             }
         }
         camera.start { [weak self] result in
@@ -456,5 +473,15 @@ public final class GameViewModel: ObservableObject {
 
     /// Preview layer source for the live screen: the game's camera while running, else the setup camera.
     public var activeCaptureSession: AVCaptureSession? { session?.camera.session ?? previewSession }
+}
+/// A value shared between the main thread and the camera queues.
+final class LockedBox<T> {
+    private let lock = NSLock()
+    private var stored: T
+    init(_ value: T) { stored = value }
+    var value: T {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
+    }
 }
 #endif

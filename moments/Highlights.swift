@@ -89,11 +89,13 @@ public struct ParentMessage: Equatable, Sendable {
         var game = "מהמשחק"
         if let g = gameTitle?.trimmingCharacters(in: .whitespaces), !g.isEmpty { game += " \(g)" }
         var what: [String] = []
+        let baskets = album.moments.filter(\.isBasket).count
         if !photos.isEmpty { what.append(photos.count == 1 ? "תמונה אחת" : "\(photos.count) תמונות") }
         if highlight != nil { what.append("סרטון רגעים") }
         else if !album.clips.isEmpty { what.append(album.clips.count == 1 ? "קליפ אחד" : "\(album.clips.count) קליפים") }
         let text = "שלום! הרגעים של \(firstName) (\(album.player.number)) \(game), \(dateText(date)) 🏀\n"
             + (what.isEmpty ? "" : what.joined(separator: " ו") + ".\n")
+            + (baskets == 0 ? "" : (baskets == 1 ? "כולל סל אחד שקלע!\n" : "כולל \(baskets) סלים שקלע!\n"))
             + "צולם אוטומטית מהחצובה בצד המגרש."
         var files: [String] = []
         if let highlight { files.append(highlight) } else { files += album.clips.prefix(3) }

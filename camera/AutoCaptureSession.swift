@@ -212,6 +212,7 @@ extension AutoCaptureSession.Configuration {
         c.recordGame = settings.output.wantsClips
         c.camera.zoom = settings.lens.zoom
         c.strategy = .bufferedFrame
+        c.extractor.roiMargin = 0  // hoop / scoreboard crops must match their marks exactly
         return c
     }
 }
@@ -226,6 +227,8 @@ public struct GameResult {
     public let problems: [String]
     /// Every kept moment (also when only clips are wanted) — for per-player albums.
     public var kept: [SavedMoment] = []
+    /// Baskets seen during the game (net / scoreboard), with the moment linked to each of ours.
+    public var baskets: [BasketLinker.Basket] = []
 }
 
 extension AutoCaptureSession {
@@ -237,7 +240,11 @@ extension AutoCaptureSession {
         var config = Configuration.game(settings)
         config.camera.orientation = orientation
         config.sessionLabel = nil
-        try self.init(configuration: config, source: engine, rois: [], storageRoot: storageRoot)
+        // hoop / scoreboard marked: watch for baskets alongside the moment engine
+        let rois = settings.eventROIs()
+        let source: MomentSource = rois.isEmpty ? engine
+            : GameEventMonitor(inner: engine, settings: settings, scoreReader: settings.scoreboard == nil ? nil : VisionScoreReader())
+        try self.init(configuration: config, source: source, rois: rois, storageRoot: storageRoot)
         self.momentSettings = settings
     }
 
@@ -248,10 +255,18 @@ extension AutoCaptureSession {
             completion(.failure(.sessionNotStarted))
             return
         }
-        let moments = storage.savedMoments
+        let saved = storage.savedMoments
+        let events = (source as? GameEventMonitor)?.events ?? GameEvents()
         stop { [weak self] in
             guard let self else { return }
             let recorder = self.recorder
+            let (moments, baskets) = BasketLinker.annotate(saved, baskets: BasketLinker.baskets(from: events), hoop: settings.hoop)
+            if !events.nets.isEmpty || !events.scores.isEmpty {
+                struct Report: Codable { let events: GameEvents; let baskets: [BasketLinker.Basket] }
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try? encoder.encode(Report(events: events, baskets: baskets)).write(to: directory.appendingPathComponent("events.json"))
+            }
             let plan = GameCurator.plan(moments, settings: settings, recordingStart: recorder?.startTime,
                                         recordingDuration: recorder?.duration)
             progress?("keeping \(plan.kept.count) of \(moments.count) moments")
@@ -265,7 +280,8 @@ extension AutoCaptureSession {
             }
             let photos = settings.output.wantsPhotos ? plan.kept : []
             guard !plan.clips.isEmpty, let recording = recorder?.url else {
-                return completion(.success(GameResult(directory: directory, photos: photos, clips: [], problems: problems, kept: plan.kept)))
+                return completion(.success(GameResult(directory: directory, photos: photos, clips: [], problems: problems,
+                                                      kept: plan.kept, baskets: baskets)))
             }
             ClipExporter.export(plan.clips, from: recording, to: directory, progress: { done, total in
                 progress?("clip \(done)/\(total)")
@@ -275,7 +291,8 @@ extension AutoCaptureSession {
                     try? FileManager.default.removeItem(at: recording)
                 }
                 let clips = plan.clips.map(\.fileName).filter { failures[$0] == nil }
-                completion(.success(GameResult(directory: directory, photos: photos, clips: clips, problems: problems, kept: plan.kept)))
+                completion(.success(GameResult(directory: directory, photos: photos, clips: clips, problems: problems,
+                                               kept: plan.kept, baskets: baskets)))
             }
         }
     }

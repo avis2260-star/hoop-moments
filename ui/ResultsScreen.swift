@@ -69,6 +69,9 @@ public struct ResultsScreen: View {
             HStack(spacing: 18) {
                 Stat(value: r.photos.count, label: "תמונות")
                 Stat(value: r.clips.count, label: "קליפים")
+                if !r.baskets.isEmpty {
+                    Stat(value: r.baskets.filter { $0.side != .theirs }.count, label: "סלים שלנו")
+                }
             }
             Button {
                 save(r, photos: r.photos, clips: r.clips)
@@ -164,7 +167,14 @@ struct MediaGrid: View {
         LazyVGrid(columns: grid, spacing: 4) {
             ForEach(photos, id: \.index) { m in
                 let url = directory.appendingPathComponent(m.fileName)
-                NavigationLink { PhotoDetail(url: url) } label: { Thumbnail(url: url) }
+                NavigationLink { PhotoDetail(url: url) } label: {
+                    Thumbnail(url: url).overlay(alignment: .topLeading) {
+                        if m.isBasket {
+                            Text("🏀 סל").font(.caption2.bold()).padding(4)
+                                .background(.orange, in: RoundedRectangle(cornerRadius: 6)).padding(4)
+                        }
+                    }
+                }
             }
             ForEach(clips, id: \.self) { name in
                 let url = directory.appendingPathComponent(name)

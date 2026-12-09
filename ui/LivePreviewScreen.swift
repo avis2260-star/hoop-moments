@@ -91,6 +91,8 @@ struct OverlayLayer: View {
     var roi: BoundingBox?
     var people: [CGRect] = []
     var fill = true
+    var hoop: HoopMark?
+    var scoreboard: ScoreboardMark?
 
     var body: some View {
         GeometryReader { geo in
@@ -108,6 +110,29 @@ struct OverlayLayer: View {
                         .stroke(.yellow, lineWidth: 2)
                         .frame(width: roi.width * r.width, height: roi.height * r.height)
                         .offset(x: r.minX + roi.x * r.width, y: r.minY + roi.y * r.height)
+                }
+                if let hoop {
+                    let d = hoop.width * r.width
+                    Ellipse()
+                        .stroke(.orange, lineWidth: 3)
+                        .frame(width: d, height: d * 0.4)
+                        .position(x: r.minX + hoop.center.x * r.width, y: r.minY + hoop.center.y * r.height)
+                }
+                if let scoreboard {
+                    let boxes: [(BoundingBox, String, Color)] = [(scoreboard.ours, "שלנו", .green), (scoreboard.theirs, "שלהם", .red)]
+                    ForEach(0..<2, id: \.self) { i in
+                        let box = boxes[i].0, label = boxes[i].1, color = boxes[i].2
+                        if box.width > 0 {
+                        Rectangle()
+                            .stroke(color, lineWidth: 2)
+                            .frame(width: box.width * r.width, height: box.height * r.height)
+                            .overlay(alignment: .top) {
+                                Text(label).font(.caption2.bold()).foregroundStyle(.white).padding(2)
+                                    .background(color).offset(y: -16)
+                            }
+                            .offset(x: r.minX + box.x * r.width, y: r.minY + box.y * r.height)
+                        }
+                    }
                 }
                 ForEach(Array(people.enumerated()), id: \.offset) { _, b in
                     RoundedRectangle(cornerRadius: 3)
@@ -144,7 +169,8 @@ public struct LivePreviewScreen: View {
             } else {
                 CameraPreview(session: vm.activeCaptureSession).ignoresSafeArea()
                 OverlayLayer(court: vm.mode == .players ? vm.settings.court : nil,
-                             roi: vm.mode == .hoop ? vm.advanced.roi : nil)
+                             roi: vm.mode == .hoop ? vm.advanced.roi : nil,
+                             hoop: vm.mode == .players ? vm.settings.hoop : nil)
                     .ignoresSafeArea()
                 VStack(spacing: 10) {
                     statusBar

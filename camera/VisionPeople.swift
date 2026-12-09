@@ -79,4 +79,36 @@ public final class VisionJerseyNumberReader: JerseyNumberReader {
         return best.map { (number: $0.0, confidence: $0.1) }
     }
 }
+/// Reads a score (1–3 digits, the largest number in the box) from a scoreboard crop.
+public final class VisionScoreReader: ScoreReader {
+    public init() {}
+
+    public func readScore(in crop: ImageFrame) -> Int? {
+        guard crop.width >= 8, crop.height >= 8 else { return nil }
+        var image = crop
+        if image.height < 64 {  // a few dozen pixels per digit
+            let s = 64.0 / Double(image.height)
+            image = image.resized(width: Int(Double(image.width) * s), height: 64)
+        }
+        guard let buffer = try? image.makePixelBuffer() else { return nil }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        do {
+            try VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up, options: [:]).perform([request])
+        } catch {
+            return nil
+        }
+        // LED / segment digits: take the tallest digit-only text in the box
+        var best: (value: Int, height: CGFloat, confidence: Float)?
+        for observation in request.results ?? [] {
+            guard let c = observation.topCandidates(1).first else { continue }
+            let digits = c.string.filter(\.isNumber)
+            guard (1...3).contains(digits.count), digits.count * 2 >= c.string.count, let n = Int(digits), c.confidence >= 0.3 else { continue }
+            let h = observation.boundingBox.height
+            if best == nil || h > best!.height { best = (n, h, c.confidence) }
+        }
+        return best?.value
+    }
+}
 #endif

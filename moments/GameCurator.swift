@@ -39,18 +39,23 @@ public enum GameCurator {
         var perSegment: [Int: Int] = [:]
         var perSubject: [Int: Int] = [:]
         let ranked = moments.sorted(by: { ($0.score, -$0.mediaTime) > ($1.score, -$1.mediaTime) })
-        func tryKeep(_ m: SavedMoment) -> Bool {
+        func tryKeep(_ m: SavedMoment, caps: Bool = true) -> Bool {
             if kept.count >= count || kept.contains(where: { $0.index == m.index }) { return false }
             let seg = Int((m.mediaTime - t0) / segmentSeconds)
-            if perSegment[seg, default: 0] >= segmentCap { return false }
-            if let s = subject(m), perSubject[s, default: 0] >= subjectCap { return false }
+            if caps && perSegment[seg, default: 0] >= segmentCap { return false }
+            if caps, let s = subject(m), perSubject[s, default: 0] >= subjectCap { return false }
             if kept.contains(where: { abs($0.mediaTime - m.mediaTime) < settings.minGapSeconds }) { return false }
             kept.append(m)
             perSegment[seg, default: 0] += 1
             if let s = subject(m) { perSubject[s, default: 0] += 1 }
             return true
         }
-        // roster: first every listed player gets their best few moments, then the rest by score
+        // our baskets first (marked by BasketLinker), up to half of the count
+        var basketsKept = 0
+        for m in ranked where m.isBasket && basketsKept < max(1, count / 2) {
+            if tryKeep(m, caps: false) { basketsKept += 1 }
+        }
+        // roster: then every listed player gets their best few moments, then the rest by score
         if teamMode && !settings.roster.isEmpty {
             let minimum = max(1, min(5, count / (2 * settings.roster.count)))
             for player in settings.roster {

@@ -2,6 +2,7 @@
 import AppState
 import Moments
 import SwiftUI
+import Trigger
 import UIKit
 
 /// The app: home (portrait: settings, tips) → camera setup (landscape: live picture, framing meter)
@@ -146,61 +147,194 @@ private struct Row: View {
 }
 
 /// Landscape camera setup: full-screen live picture, people boxes, the framing meter, tap a player for
-/// the shirt colour, then start.
+/// the shirt colour; mark the hoop, the scoreboard and the court; then start.
 struct SetupScreen: View {
+    enum MarkMode: Equatable { case none, hoop, scoreOurs, scoreTheirs }
+
     @ObservedObject var vm: GameViewModel
     @Binding var showGuide: Bool
     @Binding var showSettings: Bool
     let back: () -> Void
     @State private var pickMessage: String?
+    @State private var mode: MarkMode = .none
+    @State private var showCourt = false
+    @State private var drag: (CGPoint, CGPoint)?
+    @State private var draftOurs: BoundingBox?
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             CameraPreview(session: vm.activeCaptureSession) { vm.interfaceOrientationChanged($0) }.ignoresSafeArea()
-            OverlayLayer(court: vm.settings.court, people: vm.previewPeople).ignoresSafeArea()
+            OverlayLayer(court: vm.settings.court, people: mode == .none ? vm.previewPeople : [],
+                         hoop: vm.settings.hoop, scoreboard: shownScoreboard)
+                .ignoresSafeArea()
             GeometryReader { geo in
-                Color.clear.contentShape(Rectangle()).onTapGesture { location in
-                    let r = pictureRect(in: geo.size)
-                    let p = CGPoint(x: (location.x - r.minX) / r.width, y: (location.y - r.minY) / r.height)
-                    pickMessage = vm.pickShirt(at: p) ? "צבע החולצה נבחר" : nil
+                let r = pictureRect(in: geo.size)
+                ZStack(alignment: .topLeading) {
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture { location in tapped(normalized(location, r)) }
+                        .gesture(DragGesture(minimumDistance: 6)
+                            .onChanged { g in if isScoreMode { drag = (g.startLocation, g.location) } }
+                            .onEnded { g in if isScoreMode { drew(normalized(g.startLocation, r), normalized(g.location, r)) } })
+                    if let d = drag {
+                        let a = d.0, b = d.1
+                        Rectangle().stroke(.yellow, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                            .frame(width: abs(b.x - a.x), height: abs(b.y - a.y))
+                            .offset(x: min(a.x, b.x), y: min(a.y, b.y))
+                            .allowsHitTesting(false)
+                    }
                 }
             }
             .ignoresSafeArea()
             VStack(spacing: 10) {
-                HStack(spacing: 14) {
-                    Button(action: back) { Image(systemName: "chevron.right").font(.title2.bold()) }
-                        .accessibilityLabel("חזרה")
-                    Button { showSettings = true } label: { Image(systemName: "gearshape.fill").font(.title2) }
-                        .accessibilityLabel("הגדרות")
-                    Spacer()
-                    Circle().fill(Color(hex: vm.settings.subject.color) ?? .orange).frame(width: 26, height: 26)
-                        .overlay(Circle().stroke(.white, lineWidth: 2))
-                        .accessibilityLabel("צבע החולצה")
-                    Text("\(vm.settings.photoCount) רגעים · זום \(vm.settings.lens.rawValue)").font(.subheadline)
+                topBar
+                if mode == .none {
+                    FramingMeter(advice: vm.advice)
+                    if let pickMessage { Text(pickMessage).font(.footnote).foregroundStyle(.white) }
                 }
-                .foregroundStyle(.white)
-                .padding(10)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                FramingMeter(advice: vm.advice)
-                if let pickMessage { Text(pickMessage).font(.footnote).foregroundStyle(.white) }
                 Spacer()
-                HStack {
-                    Text("לחיצה על שחקן בוחרת את צבע החולצה").font(.footnote).foregroundStyle(.white.opacity(0.8))
-                    Spacer()
-                    Button { vm.startGame() } label: {
-                        Label("התחל צילום", systemImage: "record.circle").font(.title3.bold()).padding(.horizontal, 8)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.orange)
-                    .controlSize(.large)
-                    .disabled(vm.flow.phase == .starting)
-                }
+                if mode == .none { startBar } else { markPanel }
             }
             .padding()
         }
         .statusBarHidden(true)
         .onAppear { vm.startPreview() }
+        .fullScreenCover(isPresented: $showCourt) { CourtEditor(vm: vm).onDisappear { vm.saveSettings() } }
+    }
+
+    // MARK: - Bars
+
+    private var topBar: some View {
+        HStack(spacing: 14) {
+            Button(action: back) { Image(systemName: "chevron.right").font(.title2.bold()) }
+                .accessibilityLabel("חזרה")
+            Button { showSettings = true } label: { Image(systemName: "gearshape.fill").font(.title2) }
+                .accessibilityLabel("הגדרות")
+            Divider().frame(height: 22).overlay(.white.opacity(0.5))
+            markButton("סל", symbol: "basketball", done: vm.settings.hoop != nil) { mode = .hoop }
+            markButton("לוח תוצאות", symbol: "number.square", done: vm.settings.scoreboard != nil) {
+                draftOurs = nil
+                mode = .scoreOurs
+            }
+            markButton("מגרש", symbol: "sportscourt", done: vm.settings.court != nil) { showCourt = true }
+            Spacer()
+            Circle().fill(Color(hex: vm.settings.subject.color) ?? .orange).frame(width: 26, height: 26)
+                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .accessibilityLabel("צבע החולצה")
+        }
+        .foregroundStyle(.white)
+        .padding(10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func markButton(_ title: String, symbol: String, done: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: done ? "checkmark.circle.fill" : symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(done ? .green : .white)
+        }
+        .accessibilityLabel(done ? "\(title), מסומן" : "סמן \(title)")
+    }
+
+    private var startBar: some View {
+        HStack {
+            Text("לחיצה על שחקן בוחרת את צבע החולצה").font(.footnote).foregroundStyle(.white.opacity(0.8))
+            Spacer()
+            Button { vm.startGame() } label: {
+                Label("התחל צילום", systemImage: "record.circle").font(.title3.bold()).padding(.horizontal, 8)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .controlSize(.large)
+            .disabled(vm.flow.phase == .starting)
+        }
+    }
+
+    private var markPanel: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(instruction).font(.subheadline.bold())
+                if mode != .hoop, let reading = vm.scoreReading {
+                    Text("קורא עכשיו: \(reading.ours.map(String.init) ?? "?") – \(reading.theirs.map(String.init) ?? "?")")
+                        .font(.footnote.monospacedDigit())
+                }
+            }
+            Spacer()
+            if mode == .hoop, vm.settings.hoop != nil {
+                Button { resizeHoop(1 / 1.15) } label: { Image(systemName: "minus.circle") }.accessibilityLabel("הקטן")
+                Button { resizeHoop(1.15) } label: { Image(systemName: "plus.circle") }.accessibilityLabel("הגדל")
+            }
+            Button("מחק", role: .destructive) {
+                if mode == .hoop { vm.settings.hoop = nil } else { vm.settings.scoreboard = nil; draftOurs = nil; mode = .scoreOurs }
+            }
+            Button("סיום") {
+                vm.saveSettings()
+                mode = .none
+                drag = nil
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+        }
+        .font(.title3)
+        .foregroundStyle(.white)
+        .padding(12)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var instruction: String {
+        switch mode {
+        case .hoop: return vm.settings.hoop == nil ? "לחצו על מרכז הטבעת" : "אפשר ללחוץ שוב להזזה, ו-+/− לגודל הטבעת"
+        case .scoreOurs: return "גררו מלבן סביב הניקוד של הקבוצה שלכם"
+        case .scoreTheirs: return "עכשיו גררו מלבן סביב הניקוד של היריבה"
+        case .none: return ""
+        }
+    }
+
+    // MARK: - Gestures
+
+    private var isScoreMode: Bool { mode == .scoreOurs || mode == .scoreTheirs }
+
+    /// While drawing: only what is drawn so far (an empty "theirs" box is not drawn).
+    private var shownScoreboard: ScoreboardMark? {
+        switch mode {
+        case .scoreOurs: return nil
+        case .scoreTheirs: return draftOurs.map { ScoreboardMark(ours: $0, theirs: BoundingBox(x: 0, y: 0, width: 0, height: 0)) }
+        case .none, .hoop: return vm.settings.scoreboard
+        }
+    }
+
+    private func normalized(_ p: CGPoint, _ r: CGRect) -> Point {
+        Point(x: min(max((p.x - r.minX) / r.width, 0), 1), y: min(max((p.y - r.minY) / r.height, 0), 1))
+    }
+
+    private func tapped(_ p: Point) {
+        switch mode {
+        case .none:
+            pickMessage = vm.pickShirt(at: CGPoint(x: p.x, y: p.y)) ? "צבע החולצה נבחר" : nil
+        case .hoop:
+            vm.settings.hoop = HoopMark(center: p, width: vm.settings.hoop?.width ?? 0.035)
+        case .scoreOurs, .scoreTheirs:
+            break
+        }
+    }
+
+    private func drew(_ a: Point, _ b: Point) {
+        drag = nil
+        let box = BoundingBox(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+        guard box.width > 0.006, box.height > 0.006 else { return }
+        if mode == .scoreOurs {
+            draftOurs = box
+            mode = .scoreTheirs
+        } else if let ours = draftOurs {
+            vm.settings.scoreboard = ScoreboardMark(ours: ours, theirs: box)
+            draftOurs = nil
+        }
+    }
+
+    private func resizeHoop(_ factor: Double) {
+        guard var hoop = vm.settings.hoop else { return }
+        hoop.width = min(0.3, max(0.006, hoop.width * factor))
+        vm.settings.hoop = hoop
     }
 }
 

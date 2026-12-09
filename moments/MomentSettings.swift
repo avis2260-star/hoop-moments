@@ -78,6 +78,10 @@ public struct MomentSettings: Equatable, Codable, Sendable {
     public var roster: [RosterPlayer] = []
     /// Shown in messages and highlight titles, e.g. "נגד חולון".
     public var gameTitle: String?
+    /// Hoop tapped at setup: "ball through the net" detection + preference for moments near the basket.
+    public var hoop: HoopMark?
+    /// Scoreboard boxes: score changes tell when (and for whom) a basket was scored.
+    public var scoreboard: ScoreboardMark?
 
     /// Jersey numbers must be read during the game (one player, or a team with a roster).
     public var wantsJerseyNumbers: Bool { subject.number != nil || !roster.isEmpty }
@@ -118,13 +122,15 @@ public struct MomentSettings: Equatable, Codable, Sendable {
         try check(Set(roster.map(\.number)).count == roster.count, "roster: each number once")
         try check(roster.allSatisfy { $0.name.count <= 60 }, "roster: name too long")
         try check((gameTitle?.count ?? 0) <= 60, "game_title too long")
+        if let hoop { try check(hoop.isValid, "hoop mark must be inside the frame") }
+        if let scoreboard { try check(scoreboard.isValid, "scoreboard boxes must be inside the frame") }
     }
 
     // MARK: - JSON
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case subject, opponentColor, photoCount, output, kinds, lens, court, clipBefore, clipAfter, minGapSeconds, expectedMinutes,
-             candidateBudget, keepFullRecording, roster, gameTitle
+             candidateBudget, keepFullRecording, roster, gameTitle, hoop, scoreboard
     }
 
     public init(from decoder: Decoder) throws {
@@ -144,6 +150,8 @@ public struct MomentSettings: Equatable, Codable, Sendable {
         keepFullRecording = try c.decodeIfPresent(Bool.self, forKey: .keepFullRecording) ?? keepFullRecording
         roster = try c.decodeIfPresent([RosterPlayer].self, forKey: .roster) ?? []
         gameTitle = try c.decodeIfPresent(String.self, forKey: .gameTitle)
+        hoop = try c.decodeIfPresent(HoopMark.self, forKey: .hoop)
+        scoreboard = try c.decodeIfPresent(ScoreboardMark.self, forKey: .scoreboard)
     }
 
     public static func load(from data: Data) throws -> MomentSettings {
