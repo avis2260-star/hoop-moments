@@ -8,3 +8,6 @@ models/*.mlpackage/
 models/*.mlmodel
 models/*.mlmodelc/
 models/*.onnx
+prototype/.venv/
+prototype/out/
+*.pt
