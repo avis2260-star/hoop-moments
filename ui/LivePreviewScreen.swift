@@ -433,16 +433,24 @@ struct RemoteQRSheet: View {
                     Text(url).font(.caption.monospaced()).textSelection(.enabled).environment(\.layoutDirection, .leftToRight)
                 } else {
                     Image(systemName: "wifi.exclamationmark").font(.system(size: 60)).foregroundStyle(.secondary)
-                    Text("אין חיבור Wi-Fi").font(.headline)
+                    Text("האייפון לא מחובר לרשת Wi-Fi").font(.headline)
+                    if let problem = vm.webRemoteProblem {
+                        Text(problem).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
+                    }
+                    Text("1. באנדרואיד: נקודה חמה (רצוי 2.4GHz, WPA2).\n2. באייפון: הגדרות ← Wi-Fi ← בחרו את הנקודה החמה.\n3. חזרו לכאן: הקוד יופיע לבד.")
+                        .font(.caption).frame(maxWidth: 230, alignment: .leading)
+                    Button("רענן") { vm.refreshWebRemoteAddress() }.buttonStyle(.bordered)
                 }
             }
+            .onAppear { vm.refreshWebRemoteAddress() }
             VStack(alignment: .leading, spacing: 10) {
                 Text("שלט רחוק").font(.title2.bold())
                 if let code = vm.remoteCode {
                     Text("קוד: \(code)").font(.title.monospacedDigit().bold())
                 }
                 Label("כל טלפון (גם אנדרואיד): סורקים את הקוד ונפתח דף עם התמונה החיה וכפתורי סמן רגע, הפסקה וסיום.", systemImage: "qrcode.viewfinder")
-                Label("שני הטלפונים באותה רשת. הכי בטוח: נקודה חמה מהטלפון השני, והאייפון הזה במצב טיסה עם Wi-Fi דלוק.", systemImage: "wifi")
+                Label("החיבור הוא ב-Wi-Fi בלבד, בלי Bluetooth. שני הטלפונים צריכים להיות באותה רשת: נקודה חמה מהטלפון השני, או אותו Wi-Fi.", systemImage: "wifi")
+                Label("אם האנדרואיד לא מופיע ברשימת ה-Wi-Fi באייפון: בהגדרות הנקודה החמה בוחרים 2.4GHz ו-WPA2, ומשאירים את מסך האנדרואיד דלוק. אפשרות אחרת: האייפון מפעיל נקודה חמה (צריך סים) והאנדרואיד מתחבר אליה.", systemImage: "antenna.radiowaves.left.and.right")
                 Label("אייפון שני עם האפליקציה: מסך הבית ← 'שלט רחוק' ← הקוד.", systemImage: "iphone")
                 Spacer()
                 Button("סגור") { dismiss() }.buttonStyle(.borderedProminent).tint(.orange)

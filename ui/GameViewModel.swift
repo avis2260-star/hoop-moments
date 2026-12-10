@@ -122,6 +122,9 @@ public final class GameViewModel: ObservableObject {
     private let webStatus = LockedBox<WebRemoteStatus?>(nil)
     /// Address of the browser remote (QR on the game screen), e.g. "http://192.168.1.20:8080/?k=4821".
     @Published public private(set) var webRemoteURL: String?
+    /// Why there is no address yet (no Wi-Fi, local network not allowed …).
+    @Published public private(set) var webRemoteProblem: String?
+    private var webRemotePort: UInt16?
     private var buttonInteraction: UIInteraction?
     /// Music for the personal highlight videos (remembered).
     @Published public var highlightMusic: HighlightMusic =
@@ -475,6 +478,7 @@ public final class GameViewModel: ObservableObject {
                                         paused: userPaused, battery: snap.device.batteryLevel,
                                         hot: snap.device.thermal >= .serious, marks: marks)
         remoteHost?.send(.status(remoteStatus))
+        refreshWebRemoteAddress()
         webStatus.value = WebRemoteStatus(status: remoteStatus,
                                           court: settings.court?.corners.map { [$0.x, $0.y] },
                                           hoop: settings.hoop.map { [$0.center.x, $0.center.y, $0.width] })
@@ -631,9 +635,19 @@ public final class GameViewModel: ObservableObject {
                                    frame: { encoder.jpeg })
         let server = WebRemoteServer(logic: logic)
         webServer = server
-        server.start { [weak self] port in
-            guard let port, let address = WebRemoteServer.localAddress() else { return }
-            self?.webRemoteURL = "http://\(address):\(port)/?k=\(host.code)"
+        webRemotePort = nil
+        webRemoteProblem = nil
+        server.start { [weak self] state in
+            switch state {
+            case let .ready(port):
+                self?.webRemotePort = port
+                self?.webRemoteProblem = nil
+            case let .problem(m):
+                self?.webRemoteProblem = m
+            case .starting:
+                break
+            }
+            self?.refreshWebRemoteAddress()
         }
         // Bluetooth camera shutter button / volume buttons mark a moment (iOS 17.2+)
         if #available(iOS 17.2, *) {
@@ -643,6 +657,14 @@ public final class GameViewModel: ObservableObject {
             previewView.addInteraction(interaction)
             buttonInteraction = interaction
         }
+    }
+
+    /// The address changes when the phone joins a network (e.g. the other phone's hotspot): checked
+    /// every tick and when the QR is opened.
+    public func refreshWebRemoteAddress() {
+        guard let port = webRemotePort, let code = remoteCode else { webRemoteURL = nil; return }
+        let url = WebRemoteServer.localAddress().map { "http://\($0):\(port)/?k=\(code)" }
+        if url != webRemoteURL { webRemoteURL = url }
     }
 
     private func handleRemote(_ m: RemoteMessage) {
@@ -665,6 +687,8 @@ public final class GameViewModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + (finishing ? 6 : 0)) { server?.stop() }
         webServer = nil
         webRemoteURL = nil
+        webRemotePort = nil
+        webRemoteProblem = nil
         jpegEncoder.clear()
         if finishing { remoteHost?.send(.status(RemoteStatus(photos: telemetry.photosSaved, elapsed: 0, paused: false, battery: nil,
                                                              hot: false, marks: marks, finishing: true))) }

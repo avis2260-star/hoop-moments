@@ -18,22 +18,29 @@ final class WebRemoteServer {
         self.logic = logic
     }
 
-    /// Port 8080 if free, otherwise any port. `ready` on the main queue with the port, or nil.
-    func start(_ ready: @escaping (UInt16?) -> Void) {
+    enum State: Equatable { case starting, ready(UInt16), problem(String) }
+
+    /// Port 8080 if free, otherwise any port. `update` on the main queue whenever the state changes.
+    func start(_ update: @escaping (State) -> Void) {
         let listener = (try? NWListener(using: .tcp, on: 8080)) ?? (try? NWListener(using: .tcp))
-        guard let listener else { return ready(nil) }
+        guard let listener else { return update(.problem("לא ניתן לפתוח את השרת")) }
         self.listener = listener
         listener.newConnectionHandler = { [weak self] c in self?.serve(c) }
         listener.stateUpdateHandler = { [weak self] state in
+            let s: State
             switch state {
             case .ready:
                 let p = listener.port?.rawValue ?? 0
                 self?.port = p
-                DispatchQueue.main.async { ready(p) }
-            case .failed:
-                DispatchQueue.main.async { ready(nil) }
-            default: break
+                s = .ready(p)
+            case let .waiting(e):
+                s = .problem("ממתין לרשת (\(e.localizedDescription)). אם ביקשו אישור 'רשת מקומית', צריך לאשר: הגדרות ← פרטיות ← רשת מקומית ← רגעים.")
+            case let .failed(e):
+                s = .problem("השרת נכשל: \(e.localizedDescription)")
+            default:
+                return
             }
+            DispatchQueue.main.async { update(s) }
         }
         listener.start(queue: queue)
     }
@@ -64,7 +71,8 @@ final class WebRemoteServer {
         }
     }
 
-    /// The phone's address on Wi-Fi (en0), or as a hotspot (bridge*).
+    /// The phone's local address: on Wi-Fi (en*), or as a hotspot itself (bridge*). Private IPv4 only
+    /// (not the mobile network, not 169.254 "no network" addresses).
     static func localAddress() -> String? {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let first = list else { return nil }
@@ -78,7 +86,13 @@ final class WebRemoteServer {
                 found[name] = String(cString: host)
             }
         }
-        return found["en0"] ?? found.first { $0.key.hasPrefix("bridge") }?.value
+        func usable(_ ip: String) -> Bool {
+            let p = ip.split(separator: ".").compactMap { Int($0) }
+            guard p.count == 4 else { return false }
+            return p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16...31).contains(p[1]))
+        }
+        let candidates = found.filter { ($0.key.hasPrefix("en") || $0.key.hasPrefix("bridge")) && usable($0.value) }
+        return candidates["en0"] ?? candidates.sorted { $0.key < $1.key }.first?.value
     }
 
     /// QR code image for the page address.
