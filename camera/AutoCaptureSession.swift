@@ -286,12 +286,22 @@ extension AutoCaptureSession {
         let saved = storage.savedMoments
         let startedAt = storage.session?.startedAt ?? Date()
         let events = (source as? GameEventMonitor)?.events ?? GameEvents()
+        let scoreSamples = (source as? GameEventMonitor)?.scoreSamples ?? []
         // choosing, deleting thousands of files and cutting clips: off the main thread, result on main
         let completion: (Result<GameResult, CaptureError>) -> Void = { r in DispatchQueue.main.async { completion(r) } }
         stop { [weak self] in
             guard let self else { return }
             let recorder = self.recorder
             DispatchQueue.global(qos: .userInitiated).async {
+            // scoreboard crops (only the board) for tuning the reader afterwards
+            if !scoreSamples.isEmpty {
+                let folder = directory.appendingPathComponent("scoreboard", isDirectory: true)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let start = scoreSamples.map(\.time).min() ?? 0
+                for sample in scoreSamples {
+                    try? sample.image.pnm.write(to: folder.appendingPathComponent(sample.fileName(gameStart: start)))
+                }
+            }
             let (moments, baskets) = BasketLinker.annotate(saved, baskets: BasketLinker.baskets(from: events), hoop: settings.hoop)
             if !events.nets.isEmpty || !events.scores.isEmpty {
                 struct Report: Codable { let events: GameEvents; let baskets: [BasketLinker.Basket] }

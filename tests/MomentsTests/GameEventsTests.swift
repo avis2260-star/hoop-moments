@@ -148,30 +148,66 @@ final class GameEventMonitorTests: XCTestCase {
         }
     }
 
+    /// "Reads" the score written in the crop's first pixel (0 = unreadable).
     final class Reader: ScoreReader {
-        var values: [Int]
-        init(_ v: [Int]) { values = v }
-        func readScore(in crop: ImageFrame) -> Int? { values.isEmpty ? nil : values.removeFirst() }
+        var calls = 0
+        func readScore(in crop: ImageFrame) -> Int? {
+            calls += 1
+            return crop.pixels[0] == 0 ? nil : Int(crop.pixels[0])
+        }
     }
 
-    func testReadsTheScoreboardOncePerSecond() throws {
+    private func board(_ value: UInt8) -> ImageFrame {
+        try! ImageFrame(width: 4, height: 4, format: .gray8, pixels: [value] + [UInt8](repeating: 0, count: 15))
+    }
+
+    private func settings() -> MomentSettings {
         var s = MomentSettings(subject: .team(color: "#f05121"))
         s.scoreboard = ScoreboardMark(ours: BoundingBox(x: 0.1, y: 0.05, width: 0.05, height: 0.05),
                                       theirs: BoundingBox(x: 0.2, y: 0.05, width: 0.05, height: 0.05))
+        return s
+    }
+
+    func testReadsTheScoreboardOncePerSecond() throws {
+        let s = settings()
         XCTAssertEqual(s.eventROIs().map(\.name), ["score_ours", "score_theirs"])
         let inner = Inner()
-        // ours: 10,10,12,12 — theirs: 8 each time (reader alternates ours/theirs)
-        let reader = Reader([10, 8, 10, 8, 12, 8, 12, 8])
+        let reader = Reader()
         let monitor = GameEventMonitor(inner: inner, settings: s, scoreReader: reader)
         let tiny = ImageFrame(width: 4, height: 4, color: BGRColor(b: 0, g: 0, r: 0))
-        for i in 0..<40 {  // 10 fps for 4 s
+        for i in 0..<40 {  // 10 fps for 4 s; ours goes 10 → 12 at 1.5 s, theirs stays 8
+            let ours: UInt8 = i < 15 ? 10 : 12
             let f = AnalysisFrame(image: tiny, timestamp: Double(i) * 0.1, sourceWidth: 3840, sourceHeight: 2160,
-                                  regions: ["score_ours": tiny, "score_theirs": tiny])
+                                  regions: ["score_ours": board(ours), "score_theirs": board(8)])
             _ = try monitor.evaluate(f)
         }
         XCTAssertEqual(inner.calls, 40, "every frame still goes to the moment engine")
+        XCTAssertEqual(reader.calls, 4 * 4, "once a second: short + long merge for each side")
         XCTAssertEqual(monitor.events.scores.map(\.points), [2])
         XCTAssertEqual(monitor.events.scores.first?.time ?? 0, 2.0, accuracy: 1e-9)
+        XCTAssertFalse(monitor.scoreSamples.isEmpty, "board crops kept for tuning")
+        XCTAssertTrue(monitor.scoreSamples.contains { $0.reading == 12 && $0.side == .ours })
+    }
+
+    func testFlickeringLedDigitsAreMerged() {
+        // three frames, each with a different half of the "segments" lit: merged, all are lit
+        let a = try! ImageFrame(width: 4, height: 1, format: .gray8, pixels: [255, 0, 0, 0])
+        let b = try! ImageFrame(width: 4, height: 1, format: .gray8, pixels: [0, 255, 0, 40])
+        let c = try! ImageFrame(width: 4, height: 1, format: .gray8, pixels: [0, 0, 255, 0])
+        XCTAssertEqual(ImageFrame.maxStack([a, b, c])?.pixels, [255, 255, 255, 40])
+        XCTAssertNil(ImageFrame.maxStack([]))
+        XCTAssertEqual(GameEventMonitor.vote(12, 12), 12)
+        XCTAssertEqual(GameEventMonitor.vote(nil, 12), 12)
+        XCTAssertNil(GameEventMonitor.vote(12, 18), "disagree: wait for the next second")
+    }
+
+    func testScoreboardSamplesAreSavedAsPortableImages() {
+        let g = try! ImageFrame(width: 2, height: 1, format: .gray8, pixels: [10, 200])
+        XCTAssertEqual(g.pnm, Data("P5\n2 1\n255\n".utf8) + Data([10, 200]))
+        let c = try! ImageFrame(width: 1, height: 1, format: .bgra8, pixels: [1, 2, 3, 255])
+        XCTAssertEqual(c.pnm, Data("P6\n1 1\n255\n".utf8) + Data([3, 2, 1]))
+        let s = GameEventMonitor.ScoreSample(time: 372, side: .ours, image: g, reading: 12)
+        XCTAssertEqual(s.fileName(gameStart: 0), "score_ours_0372s_read12.pgm")
     }
 
     func testSettingsRoundTrip() throws {

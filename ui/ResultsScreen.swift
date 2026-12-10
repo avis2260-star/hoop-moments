@@ -47,12 +47,12 @@ public struct ResultsScreen: View {
                         if !result.problems.isEmpty {
                             Text("\(result.problems.count) קבצים לא עובדו").font(.footnote).foregroundStyle(.secondary)
                         }
-                        if let diagnostics = vm.diagnosticsURL {
+                        if vm.diagnosticsURL != nil {
                             VStack(alignment: .leading, spacing: 4) {
-                                ShareLink(item: diagnostics) {
+                                ShareLink(items: vm.diagnosticsFiles) {
                                     Label("שלח קובץ אבחון", systemImage: "stethoscope")
                                 }
-                                Text("קובץ קטן על המשחק (כמה רגעים נקלטו, חום וסוללה, זיהוי סלים וניקוד), בלי תמונות, שמות או טלפונים. עוזר לכוון את הזיהוי.")
+                                Text("קבצים קטנים על המשחק: כמה רגעים נקלטו, חום וסוללה, זיהוי סלים וניקוד, ותמונות קטנות של לוח התוצאות בלבד. בלי תמונות של אנשים, בלי שמות ובלי טלפונים. עוזר לכוון את הזיהוי.")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             .padding(.top, 8)

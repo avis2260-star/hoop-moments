@@ -249,9 +249,23 @@ public struct GameEvents: Equatable, Codable, Sendable {
 /// Wraps the moment engine: every analysed frame also goes to the net detector (hoop crop) and, once a
 /// second, the scoreboard reader. Candidates come from the wrapped source unchanged.
 public final class GameEventMonitor: MomentSource, TimingReporting, DetectorCadenceAdjustable {
+    /// A scoreboard crop kept for tuning afterwards (only the board, never people).
+    public struct ScoreSample {
+        public let time: TimeInterval
+        public let side: TeamSide
+        public let image: ImageFrame
+        public let reading: Int?
+    }
+
     public let inner: MomentSource
     public let settings: MomentSettings
     public var scoreInterval: TimeInterval = 1.0
+    /// LED boards flicker: the last few crops (≈ 0.3–0.6 s at 10 fps) are merged before reading.
+    public var stackShort = 3
+    public var stackLong = 6
+    /// A sample every this many seconds (plus one at every score change), at most `maxSamples`.
+    public var sampleInterval: TimeInterval = 30
+    public var maxSamples = 40
     public weak var timing: TimingSink? {
         didSet { (inner as? TimingReporting)?.timing = timing }
     }
@@ -259,8 +273,11 @@ public final class GameEventMonitor: MomentSource, TimingReporting, DetectorCade
     private var net: NetMotionDetector?
     private var tracker = ScoreTracker()
     private var lastScoreRead: TimeInterval?
+    private var lastSample: TimeInterval?
+    private var recent: [TeamSide: [ImageFrame]] = [:]
     private let lock = NSLock()
     private var log = GameEvents()
+    private var samples: [ScoreSample] = []
 
     public init(inner: MomentSource, settings: MomentSettings, scoreReader: ScoreReader?) {
         self.inner = inner
@@ -278,6 +295,11 @@ public final class GameEventMonitor: MomentSource, TimingReporting, DetectorCade
         return log
     }
 
+    public var scoreSamples: [ScoreSample] {
+        lock.lock(); defer { lock.unlock() }
+        return samples
+    }
+
     public func evaluate(_ frame: AnalysisFrame) throws -> MomentCandidate? {
         let candidate = try inner.evaluate(frame)
         let aspect = Double(frame.sourceWidth) / Double(max(frame.sourceHeight, 1))
@@ -288,23 +310,77 @@ public final class GameEventMonitor: MomentSource, TimingReporting, DetectorCade
             timing?.record("net_ms", milliseconds: ms)
             if let e = event { append { $0.nets.append(e) } }
         }
-        if let reader = scoreReader, settings.scoreboard != nil,
-           lastScoreRead.map({ t - $0 >= scoreInterval || t < $0 }) ?? true {
+        guard let reader = scoreReader, settings.scoreboard != nil else { return candidate }
+        // every frame: remember the board crops (cheap), to merge LED flicker away
+        for (side, roi) in [(TeamSide.ours, ScoreboardMark.oursROI), (.theirs, ScoreboardMark.theirsROI)] {
+            guard let crop = frame.regions[roi] else { continue }
+            var list = recent[side] ?? []
+            if let last = list.last, last.width != crop.width || last.height != crop.height { list = [] }
+            list.append(crop)
+            if list.count > stackLong { list.removeFirst(list.count - stackLong) }
+            recent[side] = list
+        }
+        if lastScoreRead.map({ t - $0 >= scoreInterval || t < $0 }) ?? true {
             lastScoreRead = t
-            let (changes, ms) = measureMilliseconds { () -> [ScoreTracker.Change] in
-                let o = frame.regions[ScoreboardMark.oursROI].flatMap(reader.readScore)
-                let th = frame.regions[ScoreboardMark.theirsROI].flatMap(reader.readScore)
-                return tracker.add(ours: o, theirs: th, at: t)
+            var sampleNow = lastSample.map { t - $0 >= sampleInterval || t < $0 } ?? true
+            let ((o, th, merged), ms) = measureMilliseconds { () -> (Int?, Int?, [TeamSide: ImageFrame]) in
+                var merged: [TeamSide: ImageFrame] = [:]
+                func read(_ side: TeamSide) -> Int? {
+                    guard let list = recent[side], !list.isEmpty else { return nil }
+                    let short = ImageFrame.maxStack(Array(list.suffix(stackShort)))
+                    let long = ImageFrame.maxStack(list)
+                    merged[side] = long
+                    return Self.vote(short.flatMap(reader.readScore), long.flatMap(reader.readScore))
+                }
+                return (read(.ours), read(.theirs), merged)
             }
             timing?.record("score_ocr_ms", milliseconds: ms)
-            if !changes.isEmpty { append { $0.scores += changes } }
+            let changes = tracker.add(ours: o, theirs: th, at: t)
+            if !changes.isEmpty {
+                append { $0.scores += changes }
+                sampleNow = true
+            }
+            if sampleNow {
+                lastSample = t
+                lock.lock()
+                for (side, image) in merged where samples.count < maxSamples {
+                    samples.append(ScoreSample(time: t, side: side, image: image, reading: side == .ours ? o : th))
+                }
+                lock.unlock()
+            }
         }
         return candidate
+    }
+
+    /// Two readings of the same moment (short and long merge): agree → that; one missing → the other;
+    /// disagree → nothing (the tracker waits for the next second).
+    static func vote(_ a: Int?, _ b: Int?) -> Int? {
+        switch (a, b) {
+        case let (x?, y?): return x == y ? x : nil
+        case let (x?, nil): return x
+        case let (nil, y?): return y
+        default: return nil
+        }
     }
 
     private func append(_ change: (inout GameEvents) -> Void) {
         lock.lock(); defer { lock.unlock() }
         change(&log)
+    }
+}
+
+extension ImageFrame {
+    /// Per-pixel maximum of same-sized frames: an LED segment lit in any of them is lit in the result.
+    public static func maxStack(_ frames: [ImageFrame]) -> ImageFrame? {
+        guard let first = frames.first else { return nil }
+        guard frames.count > 1 else { return first }
+        var px = first.pixels
+        for f in frames.dropFirst() where f.width == first.width && f.height == first.height && f.format == first.format {
+            f.pixels.withUnsafeBufferPointer { src in
+                for i in 0..<px.count where src[i] > px[i] { px[i] = src[i] }
+            }
+        }
+        return try? ImageFrame(width: first.width, height: first.height, format: first.format, pixels: px)
     }
 }
 
@@ -391,5 +467,29 @@ extension ImageFrame {
                           x2: Int((b.maxX * w).rounded(.up)), y2: Int((b.maxY * h).rounded(.up)))
             .clamped(width: width, height: height)
         return r.isEmpty ? nil : cropped(to: r)
+    }
+}
+
+extension ImageFrame {
+    /// Portable pixmap (PGM for gray, PPM for colour): readable anywhere, no image framework needed.
+    public var pnm: Data {
+        var out = Data((format == .gray8 ? "P5\n\(width) \(height)\n255\n" : "P6\n\(width) \(height)\n255\n").utf8)
+        if format == .gray8 {
+            out.append(contentsOf: pixels)
+        } else {
+            var rgb = [UInt8](); rgb.reserveCapacity(width * height * 3)
+            for i in stride(from: 0, to: pixels.count, by: 4) { rgb += [pixels[i + 2], pixels[i + 1], pixels[i]] }
+            out.append(contentsOf: rgb)
+        }
+        return out
+    }
+}
+
+extension GameEventMonitor.ScoreSample {
+    /// e.g. "score_ours_0612s_read12.pgm" (minutes·seconds into the game, what was read).
+    public func fileName(gameStart: TimeInterval) -> String {
+        let s = max(0, Int(time - gameStart))
+        let read = reading.map { "read\($0)" } ?? "unread"
+        return String(format: "score_%@_%04ds_%@.%@", side == .ours ? "ours" : "theirs", s, read, image.format == .gray8 ? "pgm" : "ppm")
     }
 }

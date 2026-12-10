@@ -723,6 +723,18 @@ public final class GameViewModel: ObservableObject {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    /// What "send diagnostics" shares: the diagnostics file, the detected events and the scoreboard crops.
+    public var diagnosticsFiles: [URL] {
+        guard let main = diagnosticsURL, let dir = result?.directory else { return [] }
+        var files = [main]
+        let events = dir.appendingPathComponent("events.json")
+        if FileManager.default.fileExists(atPath: events.path) { files.append(events) }
+        let boards = dir.appendingPathComponent("scoreboard", isDirectory: true)
+        let crops = (try? FileManager.default.contentsOfDirectory(at: boards, includingPropertiesForKeys: nil)) ?? []
+        files += crops.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return files
+    }
+
     /// Back from a call / another app during the game: make sure the camera runs again.
     private func watchForeground() {
         stopWatchingForeground()
