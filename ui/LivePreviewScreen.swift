@@ -153,6 +153,7 @@ public struct LivePreviewScreen: View {
     @ObservedObject var vm: GameViewModel
     @State private var confirmFinish = false
     @State private var shutter = 0.0
+    @State private var showRemoteQR = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(vm: GameViewModel) {
@@ -204,6 +205,7 @@ public struct LivePreviewScreen: View {
             AppOrientation.lockCurrentLandscapeSide()
             vm.gameScreenShown()
         }
+        .sheet(isPresented: $showRemoteQR) { RemoteQRSheet(vm: vm) }
         .confirmationDialog("לסיים את הצילום?", isPresented: $confirmFinish, titleVisibility: .visible) {
             Button("סיים ובחר את הרגעים", role: .destructive) { vm.finishGame() }
             Button("המשך לצלם", role: .cancel) {}
@@ -223,9 +225,11 @@ public struct LivePreviewScreen: View {
             if case .recording = vm.recording { Chip(text: "REC", symbol: "record.circle", tint: .red) }
             if vm.trial { Chip(text: "בדיקה · 2 דק׳", symbol: "stopwatch", tint: .yellow) }
             if let code = vm.remoteCode {
-                Chip(text: vm.remotesConnected > 0 ? "שלט מחובר" : "קוד שלט \(code)",
-                     symbol: "appletvremote.gen4", tint: vm.remotesConnected > 0 ? .green : .white)
-                    .accessibilityLabel(vm.remotesConnected > 0 ? "שלט רחוק מחובר" : "קוד לשלט רחוק: \(code)")
+                Button { showRemoteQR = true } label: {
+                    Chip(text: vm.remotesConnected > 0 ? "שלט מחובר" : "שלט · \(code)",
+                         symbol: "qrcode", tint: vm.remotesConnected > 0 ? .green : .white)
+                }
+                .accessibilityLabel("שלט רחוק: קוד \(code). לחיצה מציגה קוד QR")
             }
             if vm.userPaused { Chip(text: "בהפסקה", symbol: "pause.circle.fill", tint: .yellow) }
             ThermalChip(level: vm.telemetry.device.thermal)
@@ -411,6 +415,43 @@ public struct ErrorScreen: View {
         }
         .padding(32)
         .environment(\.layoutDirection, .rightToLeft)
+    }
+}
+/// "Remote control": scan with any phone (Android too) on the same Wi-Fi / hotspot, or type the code
+/// in this app on a second iPhone.
+struct RemoteQRSheet: View {
+    @ObservedObject var vm: GameViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 24) {
+            VStack(spacing: 8) {
+                if let url = vm.webRemoteURL, let qr = WebRemoteServer.qrCode(url) {
+                    Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
+                        .frame(width: 200, height: 200)
+                        .accessibilityLabel("קוד QR לשלט רחוק")
+                    Text(url).font(.caption.monospaced()).textSelection(.enabled).environment(\.layoutDirection, .leftToRight)
+                } else {
+                    Image(systemName: "wifi.exclamationmark").font(.system(size: 60)).foregroundStyle(.secondary)
+                    Text("אין חיבור Wi-Fi").font(.headline)
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("שלט רחוק").font(.title2.bold())
+                if let code = vm.remoteCode {
+                    Text("קוד: \(code)").font(.title.monospacedDigit().bold())
+                }
+                Label("כל טלפון (גם אנדרואיד): סורקים את הקוד ונפתח דף עם התמונה החיה וכפתורי סמן רגע, הפסקה וסיום.", systemImage: "qrcode.viewfinder")
+                Label("שני הטלפונים באותה רשת. הכי בטוח: נקודה חמה מהטלפון השני, והאייפון הזה במצב טיסה עם Wi-Fi דלוק.", systemImage: "wifi")
+                Label("אייפון שני עם האפליקציה: מסך הבית ← 'שלט רחוק' ← הקוד.", systemImage: "iphone")
+                Spacer()
+                Button("סגור") { dismiss() }.buttonStyle(.borderedProminent).tint(.orange)
+            }
+            .font(.callout)
+        }
+        .padding(24)
+        .environment(\.layoutDirection, .rightToLeft)
+        .presentationDetents([.large])
     }
 }
 #endif

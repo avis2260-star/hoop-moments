@@ -117,6 +117,11 @@ public final class GameViewModel: ObservableObject {
     @Published public private(set) var userPaused = false
     @Published public private(set) var marks = 0
     private var remoteHost: RemoteHost?
+    private var webServer: WebRemoteServer?
+    private let jpegEncoder = FrameJPEGEncoder()
+    private let webStatus = LockedBox<WebRemoteStatus?>(nil)
+    /// Address of the browser remote (QR on the game screen), e.g. "http://192.168.1.20:8080/?k=4821".
+    @Published public private(set) var webRemoteURL: String?
     private var buttonInteraction: UIInteraction?
     /// Music for the personal highlight videos (remembered).
     @Published public var highlightMusic: HighlightMusic =
@@ -361,6 +366,9 @@ public final class GameViewModel: ObservableObject {
         session.onEvent = { [weak self] event in self?.handle(event) }
         self.session = session
         attachPreview(session.camera.session)  // the preview camera is stopped: attaching now is instant
+        let encoder = jpegEncoder
+        let watched = { [weak self] in self?.webServer?.logic.isWatched ?? false }
+        session.frameTap = { buffer in if watched() { encoder.encode(buffer) } }
         session.start { [weak self] result in
             guard let self else { return }
             switch result {
@@ -463,9 +471,13 @@ public final class GameViewModel: ObservableObject {
             load = decision
         }
         let cooldown = session.configuration.policy.cooldown
-        remoteHost?.send(.status(RemoteStatus(photos: snap.photosSaved, elapsed: gameStartedAt.map { Date().timeIntervalSince($0) } ?? 0,
-                                              paused: userPaused, battery: snap.device.batteryLevel,
-                                              hot: snap.device.thermal >= .serious, marks: marks)))
+        let remoteStatus = RemoteStatus(photos: snap.photosSaved, elapsed: gameStartedAt.map { Date().timeIntervalSince($0) } ?? 0,
+                                        paused: userPaused, battery: snap.device.batteryLevel,
+                                        hot: snap.device.thermal >= .serious, marks: marks)
+        remoteHost?.send(.status(remoteStatus))
+        webStatus.value = WebRemoteStatus(status: remoteStatus,
+                                          court: settings.court?.corners.map { [$0.x, $0.y] },
+                                          hoop: settings.hoop.map { [$0.center.x, $0.center.y, $0.width] })
         if decision.analysisPaused || userPaused {
             triggerState = .paused
         } else if let saved = lastSavedWall, Date().timeIntervalSince(saved) < cooldown {
@@ -607,19 +619,22 @@ public final class GameViewModel: ObservableObject {
         marks = 0
         userPaused = false
         let host = RemoteHost(code: RemoteCode.make())
-        host.onCommand = { [weak self] m in
-            switch m {
-            case .mark: self?.markMoment()
-            case .pause: self?.setPaused(true)
-            case .resume: self?.setPaused(false)
-            case .finish: self?.finishGame()
-            case .status: break
-            }
-        }
+        host.onCommand = { [weak self] m in self?.handleRemote(m) }
         host.onPeersChanged = { [weak self] n in self?.remotesConnected = n }
         host.start()
         remoteHost = host
         remoteCode = host.code
+        // browser remote (any phone, Android too): same code, same commands
+        let status = webStatus, encoder = jpegEncoder
+        let logic = WebRemoteLogic(code: host.code, status: { status.value },
+                                   command: { m in DispatchQueue.main.async { [weak self] in self?.handleRemote(m) } },
+                                   frame: { encoder.jpeg })
+        let server = WebRemoteServer(logic: logic)
+        webServer = server
+        server.start { [weak self] port in
+            guard let port, let address = WebRemoteServer.localAddress() else { return }
+            self?.webRemoteURL = "http://\(address):\(port)/?k=\(host.code)"
+        }
         // Bluetooth camera shutter button / volume buttons mark a moment (iOS 17.2+)
         if #available(iOS 17.2, *) {
             let interaction = AVCaptureEventInteraction { [weak self] event in
@@ -630,7 +645,27 @@ public final class GameViewModel: ObservableObject {
         }
     }
 
+    private func handleRemote(_ m: RemoteMessage) {
+        switch m {
+        case .mark: markMoment()
+        case .pause: setPaused(true)
+        case .resume: setPaused(false)
+        case .finish: finishGame()
+        case .status: break
+        }
+    }
+
     private func stopRemote(finishing: Bool) {
+        if finishing, var s = webStatus.value {
+            s.status.finishing = true
+            webStatus.value = s
+        }
+        // the page sees "finished" for a few seconds, then the server goes away
+        let server = webServer
+        DispatchQueue.main.asyncAfter(deadline: .now() + (finishing ? 6 : 0)) { server?.stop() }
+        webServer = nil
+        webRemoteURL = nil
+        jpegEncoder.clear()
         if finishing { remoteHost?.send(.status(RemoteStatus(photos: telemetry.photosSaved, elapsed: 0, paused: false, battery: nil,
                                                              hot: false, marks: marks, finishing: true))) }
         remoteHost?.stop()

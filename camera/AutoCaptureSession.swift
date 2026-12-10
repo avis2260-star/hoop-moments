@@ -57,6 +57,8 @@ public final class AutoCaptureSession {
     public internal(set) var momentSettings: MomentSettings?
 
     private let source: MomentSource
+    /// The live picture for the browser remote, at most every 0.4 s (set before `start`). Video queue.
+    public var frameTap: ((CVPixelBuffer) -> Void)?
     /// "Mark this moment" from a remote / Bluetooth button (game mode).
     public private(set) var manualMarks: ManualMarkSource?
     private let rois: [ROI]
@@ -163,7 +165,16 @@ public final class AutoCaptureSession {
         let recorder = self.recorder
         let storage = self.storage
         var framesSinceCheck = 0
+        let tap = frameTap
+        var lastTap = -1.0
         camera.onFrame = { [weak self, weak extractor] sampleBuffer in
+            if let tap, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) {
+                let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+                if t - lastTap >= 0.4 || t < lastTap {
+                    lastTap = t
+                    tap(pb)
+                }
+            }
             if let recorder, recorder.state == .recording {
                 recorder.append(sampleBuffer)
                 framesSinceCheck += 1
