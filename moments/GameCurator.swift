@@ -91,6 +91,8 @@ public enum GameCurator {
     public struct Selection: Codable, Equatable {
         public let photos: [SavedMoment]
         public let clips: [ClipRequest]
+        /// Every kept moment, also when only clips are wanted (per-player albums of past games).
+        public var kept: [SavedMoment]?
     }
 
     /// Deletes the stills that were not kept (or all stills when only clips are wanted) and writes
@@ -105,7 +107,7 @@ public enum GameCurator {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let selection = Selection(photos: settings.output.wantsPhotos ? plan.kept : [], clips: plan.clips)
+        let selection = Selection(photos: settings.output.wantsPhotos ? plan.kept : [], clips: plan.clips, kept: plan.kept)
         do {
             try fileSystem.write(try encoder.encode(selection), to: directory.appendingPathComponent("selection.json"))
         } catch {

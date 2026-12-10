@@ -99,6 +99,7 @@ struct HomeScreen: View {
     @Binding var showGuide: Bool
     @Binding var showSettings: Bool
     let continueToCamera: () -> Void
+    @State private var showPastGames = false
 
     var body: some View {
         NavigationStack {
@@ -134,9 +135,25 @@ struct HomeScreen: View {
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
 
                     SetupGuideBanner(settings: vm.settings) { showGuide = true }
+
+                    Button { showPastGames = true } label: {
+                        HStack {
+                            Label("משחקים קודמים", systemImage: "clock.arrow.circlepath").font(.headline)
+                            Spacer()
+                            if !vm.pastGames.isEmpty {
+                                Text("\(vm.pastGames.count)").foregroundStyle(.secondary)
+                            }
+                            Image(systemName: "chevron.left").foregroundStyle(.tertiary)
+                        }
+                        .padding()
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding()
             }
+            .onAppear { vm.refreshPastGames() }
+            .fullScreenCover(isPresented: $showPastGames) { PastGamesScreen(vm: vm) }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     Button(action: continueToCamera) {

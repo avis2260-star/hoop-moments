@@ -73,6 +73,10 @@ public final class GameViewModel: ObservableObject {
 
     // results
     @Published public private(set) var result: GameResult?
+    /// Title of the game shown in the results (the current game, or a past one).
+    @Published public private(set) var resultTitle: String?
+    /// Finished games on the phone, newest first.
+    @Published public private(set) var pastGames: [ArchivedGame] = []
     @Published public private(set) var albums: [PlayerAlbum] = []
     @Published public private(set) var finishProgress = ""
     /// Player number -> finished highlight video.
@@ -439,6 +443,7 @@ public final class GameViewModel: ObservableObject {
             switch result {
             case let .success(r):
                 self.result = r
+                self.resultTitle = self.settings.gameTitle
                 self.albums = PlayerAlbum.make(moments: r.kept, photosKept: !r.photos.isEmpty, clips: r.clips,
                                                roster: self.settings.roster)
                 self.flow.send(.finished(photos: r.photos.count, clips: r.clips.count))
@@ -476,7 +481,7 @@ public final class GameViewModel: ObservableObject {
         let album = highlightQueue.removeFirst()
         let number = album.player.number
         guard let plan = HighlightPlanner.plan(album, clipBefore: settings.clipBefore, clipAfter: settings.clipAfter,
-                                               gameTitle: settings.gameTitle) else {
+                                               gameTitle: resultTitle) else {
             highlightsInProgress.remove(number)
             return nextHighlight()
         }
@@ -496,7 +501,48 @@ public final class GameViewModel: ObservableObject {
 
     /// Message for the player's parent: highlight video (if made) + best photos.
     public func parentMessage(for album: PlayerAlbum) -> ParentMessage {
-        ParentMessage.make(album: album, highlight: highlights[album.player.number]?.lastPathComponent, gameTitle: settings.gameTitle)
+        ParentMessage.make(album: album, highlight: highlights[album.player.number]?.lastPathComponent, gameTitle: resultTitle)
+    }
+
+    // MARK: - Previous games
+
+    /// Reads the finished games from storage (off the main thread).
+    public func refreshPastGames() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let games = (try? StorageService.defaultRoot()).map(GameArchive.list) ?? []
+            DispatchQueue.main.async { self?.pastGames = games }
+        }
+    }
+
+    /// Opens a past game in the results screen (albums, highlights, sending, saving).
+    public func openPastGame(_ game: ArchivedGame) {
+        resetResults()
+        result = GameResult(directory: game.directory, photos: game.photos, clips: game.clips, problems: [],
+                            kept: game.kept, baskets: game.baskets)
+        resultTitle = game.title
+        gameDate = game.date
+        albums = PlayerAlbum.make(moments: game.kept, photosKept: !game.photos.isEmpty, clips: game.clips, roster: game.roster)
+        highlights = game.highlights.mapValues { game.directory.appendingPathComponent($0) }
+    }
+
+    public func closePastGame() {
+        resetResults()
+        refreshPastGames()  // highlights made meanwhile
+    }
+
+    public func deletePastGame(_ game: ArchivedGame) {
+        try? GameArchive.delete(game)
+        pastGames.removeAll { $0.id == game.id }
+    }
+
+    private func resetResults() {
+        result = nil
+        resultTitle = nil
+        albums = []
+        highlights = [:]
+        highlightsInProgress = []
+        highlightQueue = []
+        sentToParents = []
     }
 
     public func newGame() {

@@ -11,11 +11,14 @@ import UIKit
 /// End of the game: what the app chose, per-player albums, save to Photos, share.
 public struct ResultsScreen: View {
     @ObservedObject var vm: GameViewModel
+    /// Set when showing a past game: "close" instead of "new game".
+    var onClose: (() -> Void)?
     @State private var saveMessage: String?
     @State private var saving = false
 
-    public init(vm: GameViewModel) {
+    public init(vm: GameViewModel, onClose: (() -> Void)? = nil) {
         self.vm = vm
+        self.onClose = onClose
     }
 
     private let grid = [GridItem(.adaptive(minimum: 110), spacing: 4)]
@@ -47,7 +50,8 @@ public struct ResultsScreen: View {
                     }
                     .padding()
                 }
-                .navigationTitle("הרגעים מהמשחק")
+                .navigationTitle(onClose == nil ? "הרגעים מהמשחק" : (vm.resultTitle ?? "משחק קודם"))
+                .navigationBarTitleDisplayMode(onClose == nil ? .large : .inline)
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         let items = urls(result, photos: result.photos, clips: result.clips)
@@ -62,7 +66,11 @@ public struct ResultsScreen: View {
                         }
                     }
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("משחק חדש") { vm.newGame() }
+                        if let onClose {
+                            Button("סגור", action: onClose)
+                        } else {
+                            Button("משחק חדש") { vm.newGame() }
+                        }
                     }
                 }
             } else {
@@ -124,7 +132,7 @@ public struct ResultsScreen: View {
         let f = DateFormatter()
         f.dateFormat = "d.M.yyyy"
         let date = f.string(from: vm.gameDate ?? Date())
-        if let title = vm.settings.gameTitle, !title.isEmpty { return "\(title) · \(date)" }
+        if let title = vm.resultTitle, !title.isEmpty { return "\(title) · \(date)" }
         return "משחק · \(date)"
     }
 

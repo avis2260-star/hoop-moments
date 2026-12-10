@@ -229,6 +229,16 @@ public struct GameResult {
     public var kept: [SavedMoment] = []
     /// Baskets seen during the game (net / scoreboard), with the moment linked to each of ours.
     public var baskets: [BasketLinker.Basket] = []
+
+    public init(directory: URL, photos: [SavedMoment], clips: [String], problems: [String],
+                kept: [SavedMoment] = [], baskets: [BasketLinker.Basket] = []) {
+        self.directory = directory
+        self.photos = photos
+        self.clips = clips
+        self.problems = problems
+        self.kept = kept
+        self.baskets = baskets
+    }
 }
 
 extension AutoCaptureSession {
@@ -256,6 +266,7 @@ extension AutoCaptureSession {
             return
         }
         let saved = storage.savedMoments
+        let startedAt = storage.session?.startedAt ?? Date()
         let events = (source as? GameEventMonitor)?.events ?? GameEvents()
         // choosing, deleting thousands of files and cutting clips: off the main thread, result on main
         let completion: (Result<GameResult, CaptureError>) -> Void = { r in DispatchQueue.main.async { completion(r) } }
@@ -282,6 +293,9 @@ extension AutoCaptureSession {
                 return completion(.failure(.storageWriteFailed(String(describing: error))))
             }
             let photos = settings.output.wantsPhotos ? plan.kept : []
+            // for "previous games": title, date, roster, baskets
+            let summary = GameSummary(title: settings.gameTitle, date: startedAt, roster: settings.roster, baskets: baskets)
+            try? summary.jsonData().write(to: directory.appendingPathComponent(GameSummary.fileName))
             guard !plan.clips.isEmpty, let recording = recorder?.url else {
                 return completion(.success(GameResult(directory: directory, photos: photos, clips: [], problems: problems,
                                                       kept: plan.kept, baskets: baskets)))
