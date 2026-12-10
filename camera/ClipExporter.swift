@@ -1,5 +1,6 @@
 #if canImport(AVFoundation) && os(iOS)
 import AVFoundation
+import Capture
 import Foundation
 import ImageIO
 import Moments
