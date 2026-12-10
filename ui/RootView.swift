@@ -113,6 +113,19 @@ struct HomeScreen: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    if let expires = InstallExpiry.current() {
+                        let notice = InstallExpiry.notice(expires: expires)
+                        Label(notice.text, systemImage: notice.level == .fine ? "checkmark.seal" : "exclamationmark.triangle.fill")
+                            .font(.footnote.weight(notice.level == .fine ? .regular : .semibold))
+                            .foregroundStyle(notice.level == .fine ? Color.secondary : (notice.level == .soon ? Color.orange : Color.red))
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background((notice.level == .fine ? Color.secondary : Color.orange).opacity(0.12),
+                                        in: RoundedRectangle(cornerRadius: 12))
+                            .accessibilityLabel("תוקף ההתקנה: \(notice.text)")
+                    }
+
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 10) {
                             Circle().fill(Color(hex: vm.settings.subject.color) ?? .orange).frame(width: 28, height: 28)
@@ -356,6 +369,10 @@ struct SetupScreen: View {
                 Text("לחיצה על שחקן בוחרת את צבע החולצה").font(.footnote).foregroundStyle(.white.opacity(0.8))
                 Label("לפני ההתחלה: מצב טיסה או 'נא לא להפריע', כדי ששיחה לא תעצור את המצלמה", systemImage: "airplane")
                     .font(.caption).foregroundStyle(.yellow)
+                if InstallExpiry.endsWithin(4 * 3600, expires: InstallExpiry.current()) {
+                    Label("תוקף ההתקנה מסתיים בשעות הקרובות. אם האפליקציה תיסגר, היא לא תיפתח שוב עד התקנה מחדש.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.bold()).foregroundStyle(.red)
+                }
             }
             Spacer()
             Button { vm.startGame() } label: {
