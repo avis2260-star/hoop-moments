@@ -1,6 +1,7 @@
 #if canImport(SwiftUI) && os(iOS)
 import AppState
 import AVFoundation
+import AVKit
 import Camera
 import Capture
 import Combine
@@ -109,6 +110,23 @@ public final class GameViewModel: ObservableObject {
     private var lastPreviewFrame: (ImageFrame, [PersonObservation])?
     private var ticker: AnyCancellable?
     private let diagnostics = DiagnosticsRecorder()
+    /// Remote control: another phone (code), a Bluetooth shutter button or the volume button.
+    @Published public private(set) var remoteCode: String?
+    @Published public private(set) var remotesConnected = 0
+    /// Paused by hand (time-out, half-time): no new moments, the recording goes on.
+    @Published public private(set) var userPaused = false
+    @Published public private(set) var marks = 0
+    private var remoteHost: RemoteHost?
+    private var buttonInteraction: UIInteraction?
+    /// Music for the personal highlight videos (remembered).
+    @Published public var highlightMusic: HighlightMusic =
+        HighlightMusic(rawValue: UserDefaults.standard.string(forKey: "highlightMusic") ?? "") ?? .upbeat {
+        didSet {
+            UserDefaults.standard.set(highlightMusic.rawValue, forKey: "highlightMusic")
+            // other music: the videos can be made again (the files are replaced)
+            if highlightsInProgress.isEmpty { highlights = [:] }
+        }
+    }
     private var activeObserver: NSObjectProtocol?
     /// "Test for 2 minutes": the game ends by itself and is titled as a test.
     @Published public var trial = false
@@ -258,6 +276,18 @@ public final class GameViewModel: ObservableObject {
         previewPeople = people.map { CGRect(x: $0.box.x / w, y: $0.box.y / h, width: $0.box.width / w, height: $0.box.height / h) }
     }
 
+    /// Court corners suggested from the live picture (floor colour around the players' feet), or nil.
+    public func suggestCourt(_ done: @escaping (CourtArea?) -> Void) {
+        guard let last = lastPreviewFrame else { return done(nil) }
+        let image = last.0
+        let w = Double(image.width), h = Double(image.height)
+        let feet = last.1.map { Point(x: ($0.box.x + $0.box.width / 2) / w, y: ($0.box.y + $0.box.height) / h) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let court = CourtSuggester.suggest(in: image, feet: feet)
+            DispatchQueue.main.async { done(court) }
+        }
+    }
+
     /// Tap on a player in the preview (normalized point): their shirt colour becomes the team colour.
     @discardableResult
     public func pickShirt(at point: CGPoint) -> Bool {
@@ -340,6 +370,7 @@ public final class GameViewModel: ObservableObject {
                 self.runningTrial = self.trial
                 self.diagnostics.begin(at: ProcessInfo.processInfo.systemUptime)
                 self.watchForeground()
+                self.startRemote()
                 self.flow.send(.started)
                 self.lastInteraction = Date()
                 UIApplication.shared.isIdleTimerDisabled = true  // the screen must not lock mid-game
@@ -425,14 +456,17 @@ public final class GameViewModel: ObservableObject {
         let decision = loadController.evaluate(snap, now: ProcessInfo.processInfo.systemUptime)
         if decision != load {
             session.applyLoad(analysisFPS: decision.analysisFPS, analysisMaxSide: decision.analysisMaxSide,
-                              paused: decision.analysisPaused,
+                              paused: decision.analysisPaused || userPaused,
                               detectorEveryNFrames: mode == .hoop ? decision.detectorEveryNFrames : nil)
             if decision.analysisPaused, decision.reasons.contains(.critical) { banner = .overheated }
             else if banner == .overheated { banner = nil }
             load = decision
         }
         let cooldown = session.configuration.policy.cooldown
-        if decision.analysisPaused {
+        remoteHost?.send(.status(RemoteStatus(photos: snap.photosSaved, elapsed: gameStartedAt.map { Date().timeIntervalSince($0) } ?? 0,
+                                              paused: userPaused, battery: snap.device.batteryLevel,
+                                              hot: snap.device.thermal >= .serious, marks: marks)))
+        if decision.analysisPaused || userPaused {
             triggerState = .paused
         } else if let saved = lastSavedWall, Date().timeIntervalSince(saved) < cooldown {
             triggerState = .cooldown(remaining: cooldown - Date().timeIntervalSince(saved))
@@ -457,6 +491,7 @@ public final class GameViewModel: ObservableObject {
         guard let session, flow.send(.finish) else { return }
         ticker = nil
         stopWatchingForeground()
+        stopRemote(finishing: true)
         let finalSnapshot = telemetrySink.snapshot()
         let events = session.gameEvents
         let wasTrial = runningTrial
@@ -497,6 +532,7 @@ public final class GameViewModel: ObservableObject {
     private func abortGame() {
         ticker = nil
         stopWatchingForeground()
+        stopRemote(finishing: false)
         runningTrial = false
         UIApplication.shared.isIdleTimerDisabled = false
         session?.stop { [weak self] in self?.attachPreview(nil) }
@@ -523,7 +559,7 @@ public final class GameViewModel: ObservableObject {
         let album = highlightQueue.removeFirst()
         let number = album.player.number
         guard let plan = HighlightPlanner.plan(album, clipBefore: settings.clipBefore, clipAfter: settings.clipAfter,
-                                               gameTitle: resultTitle) else {
+                                               gameTitle: resultTitle, date: gameDate ?? Date(), music: highlightMusic) else {
             highlightsInProgress.remove(number)
             return nextHighlight()
         }
@@ -544,6 +580,66 @@ public final class GameViewModel: ObservableObject {
     /// Message for the player's parent: highlight video (if made) + best photos.
     public func parentMessage(for album: PlayerAlbum) -> ParentMessage {
         ParentMessage.make(album: album, highlight: highlights[album.player.number]?.lastPathComponent, gameTitle: resultTitle)
+    }
+
+    // MARK: - Remote control, marks, pause
+
+    /// "Mark this moment!": the next analysed frame is kept for sure.
+    public func markMoment() {
+        guard case .running = flow.phase, let manual = session?.manualMarks else { return }
+        manual.requestMark()
+        marks += 1
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        lastInteraction = Date()
+    }
+
+    /// Time-out / half-time: stop looking for moments (the recording goes on), then continue.
+    public func setPaused(_ paused: Bool) {
+        guard let session, userPaused != paused else { return }
+        userPaused = paused
+        let d = load ?? loadController.evaluate(telemetrySink.snapshot(), now: ProcessInfo.processInfo.systemUptime)
+        session.applyLoad(analysisFPS: d.analysisFPS, analysisMaxSide: d.analysisMaxSide, paused: d.analysisPaused || paused,
+                          detectorEveryNFrames: mode == .hoop ? d.detectorEveryNFrames : nil)
+        triggerState = paused ? .paused : .watching
+    }
+
+    private func startRemote() {
+        marks = 0
+        userPaused = false
+        let host = RemoteHost(code: RemoteCode.make())
+        host.onCommand = { [weak self] m in
+            switch m {
+            case .mark: self?.markMoment()
+            case .pause: self?.setPaused(true)
+            case .resume: self?.setPaused(false)
+            case .finish: self?.finishGame()
+            case .status: break
+            }
+        }
+        host.onPeersChanged = { [weak self] n in self?.remotesConnected = n }
+        host.start()
+        remoteHost = host
+        remoteCode = host.code
+        // Bluetooth camera shutter button / volume buttons mark a moment (iOS 17.2+)
+        if #available(iOS 17.2, *) {
+            let interaction = AVCaptureEventInteraction { [weak self] event in
+                if event.phase == .began { self?.markMoment() }
+            }
+            previewView.addInteraction(interaction)
+            buttonInteraction = interaction
+        }
+    }
+
+    private func stopRemote(finishing: Bool) {
+        if finishing { remoteHost?.send(.status(RemoteStatus(photos: telemetry.photosSaved, elapsed: 0, paused: false, battery: nil,
+                                                             hot: false, marks: marks, finishing: true))) }
+        remoteHost?.stop()
+        remoteHost = nil
+        remoteCode = nil
+        remotesConnected = 0
+        userPaused = false
+        if let buttonInteraction { previewView.removeInteraction(buttonInteraction) }
+        buttonInteraction = nil
     }
 
     // MARK: - Diagnostics, foreground, recovery

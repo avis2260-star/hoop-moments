@@ -57,6 +57,8 @@ public final class AutoCaptureSession {
     public internal(set) var momentSettings: MomentSettings?
 
     private let source: MomentSource
+    /// "Mark this moment" from a remote / Bluetooth button (game mode).
+    public private(set) var manualMarks: ManualMarkSource?
     private let rois: [ROI]
     private let ring: FrameRingBuffer<PixelBufferFrame>?
     private var bufferedCapturer: BufferedFrameCapturer<PixelBufferFrame>?
@@ -253,12 +255,14 @@ extension AutoCaptureSession {
         var config = Configuration.game(settings)
         config.camera.orientation = orientation
         config.sessionLabel = nil
-        // hoop / scoreboard marked: watch for baskets alongside the moment engine
+        // marks from a remote; hoop / scoreboard marked: watch for baskets alongside the moment engine
+        let manual = ManualMarkSource(inner: engine)
         let rois = settings.eventROIs()
-        let source: MomentSource = rois.isEmpty ? engine
-            : GameEventMonitor(inner: engine, settings: settings, scoreReader: settings.scoreboard == nil ? nil : VisionScoreReader())
+        let source: MomentSource = rois.isEmpty ? manual
+            : GameEventMonitor(inner: manual, settings: settings, scoreReader: settings.scoreboard == nil ? nil : VisionScoreReader())
         try self.init(configuration: config, source: source, rois: rois, storageRoot: storageRoot)
         self.momentSettings = settings
+        self.manualMarks = manual
     }
 
     /// End of the game: stop, keep the best moments per the settings, cut their clips, delete the rest.

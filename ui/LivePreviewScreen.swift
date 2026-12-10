@@ -222,6 +222,12 @@ public struct LivePreviewScreen: View {
             Spacer()
             if case .recording = vm.recording { Chip(text: "REC", symbol: "record.circle", tint: .red) }
             if vm.trial { Chip(text: "בדיקה · 2 דק׳", symbol: "stopwatch", tint: .yellow) }
+            if let code = vm.remoteCode {
+                Chip(text: vm.remotesConnected > 0 ? "שלט מחובר" : "קוד שלט \(code)",
+                     symbol: "appletvremote.gen4", tint: vm.remotesConnected > 0 ? .green : .white)
+                    .accessibilityLabel(vm.remotesConnected > 0 ? "שלט רחוק מחובר" : "קוד לשלט רחוק: \(code)")
+            }
+            if vm.userPaused { Chip(text: "בהפסקה", symbol: "pause.circle.fill", tint: .yellow) }
             ThermalChip(level: vm.telemetry.device.thermal)
             BatteryChip(status: vm.telemetry.device)
             if let load = vm.load, load.level != .normal {
@@ -241,6 +247,18 @@ public struct LivePreviewScreen: View {
                 Text("\(free / 1_000_000_000) GB פנויים").font(.footnote).foregroundStyle(.white.opacity(0.8))
             }
             Spacer()
+            Button { vm.markMoment() } label: {
+                Label(vm.marks > 0 ? "סמן רגע (\(vm.marks))" : "סמן רגע", systemImage: "star.fill").font(.headline)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .accessibilityHint("הרגע הזה יישמר בוודאות")
+            Button { vm.setPaused(!vm.userPaused) } label: {
+                Image(systemName: vm.userPaused ? "play.fill" : "pause.fill").font(.headline)
+            }
+            .buttonStyle(.bordered)
+            .tint(.white)
+            .accessibilityLabel(vm.userPaused ? "המשך לחפש רגעים" : "הפסקה (פסק זמן)")
             Button(role: .destructive) { confirmFinish = true } label: {
                 Label("סיים משחק", systemImage: "stop.circle.fill").font(.headline)
             }

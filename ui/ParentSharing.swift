@@ -70,6 +70,12 @@ struct ParentSendingSection: View {
             Text("שליחה להורים").font(.headline)
             Text("לכל שחקן: סרטון אישי והתמונות הכי טובות, מוכנים לשליחה. נשאר רק ללחוץ 'שלח'.")
                 .font(.footnote).foregroundStyle(.secondary)
+            Picker("מוזיקה לסרטון", selection: $vm.highlightMusic) {
+                ForEach(HighlightMusic.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Text("בסרטון: שם השחקן בפתיחה, סלים בהילוך איטי, וכרטיס סיום עם מה שעשה.")
+                .font(.caption).foregroundStyle(.secondary)
             if let note { Text(note).font(.footnote).foregroundStyle(.orange) }
             if vm.albums.allSatisfy(\.isEmpty) {
                 Text("אין עדיין רגעים של שחקנים מהרשימה במשחק הזה.").font(.footnote).foregroundStyle(.secondary)

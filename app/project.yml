@@ -24,6 +24,10 @@ targets:
         CFBundleDevelopmentRegion: he
         NSCameraUsageDescription: "המצלמה מצלמת את המשחק ובוחרת את הרגעים. שום דבר לא נשלח מהטלפון."
         NSPhotoLibraryAddUsageDescription: "כדי לשמור את התמונות והקליפים שנבחרו באפליקציית תמונות."
+        NSLocalNetworkUsageDescription: "כדי שטלפון שני עם האפליקציה ישמש שלט רחוק למצלמה (סימון רגע, הפסקה, סיום)."
+        NSBonjourServices:
+          - _hoop-remote._tcp
+          - _hoop-remote._udp
         NSPhotoLibraryUsageDescription: "כדי לסדר את התמונות בתיקיית 'רגעים' ובאלבום לכל משחק ולכל שחקן."
         UILaunchScreen: {}
         UIRequiresFullScreen: true

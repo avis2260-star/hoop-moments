@@ -10,16 +10,43 @@ public struct HighlightPlan: Equatable, Sendable {
         /// Seconds into that clip.
         public let start: Double
         public let duration: Double
+        /// A made basket: this part (seconds from the segment start) plays at half speed.
+        public var slowMotion: ClosedRange<Double>? = nil
+        /// Seconds this segment lasts in the video (slow motion makes it longer).
+        public var playedDuration: Double {
+            guard let s = slowMotion else { return duration }
+            return duration + (s.upperBound - s.lowerBound) * (HighlightPlan.slowFactor - 1)
+        }
     }
+
+    /// Slow motion plays this many times slower.
+    public static let slowFactor = 2.0
 
     public let title: String
     public let subtitle: String
     public let segments: [Segment]
     /// Seconds the title stays on screen (over the first segment).
     public let titleSeconds: Double
-    public var duration: Double { segments.map(\.duration).reduce(0, +) }
+    /// Closing card over the last seconds, e.g. "2 סלים · 9 רגעים".
+    public var endCard: String? = nil
+    public var endCardSeconds = 2.5
+    /// Background music (made by the app, no licence needed).
+    public var music: HighlightMusic = .none
+    public var duration: Double { segments.map(\.playedDuration).reduce(0, +) }
     /// File name for the finished video, e.g. "highlight_13.mp4".
     public let fileName: String
+}
+
+public enum HighlightMusic: String, Codable, CaseIterable, Sendable {
+    case upbeat, calm, none
+
+    public var label: String {
+        switch self {
+        case .upbeat: return "קצבית"
+        case .calm: return "רגועה"
+        case .none: return "בלי מוזיקה"
+        }
+    }
 }
 
 public enum HighlightPlanner {
@@ -36,7 +63,7 @@ public enum HighlightPlanner {
     ///   - clipBefore/clipAfter: how the clips were cut around each moment (from the settings).
     /// - Returns: nil when the player has no clips.
     public static func plan(_ album: PlayerAlbum, clipBefore: Double, clipAfter: Double, gameTitle: String?,
-                            date: Date = Date(), options: Options = Options()) -> HighlightPlan? {
+                            date: Date = Date(), music: HighlightMusic = .none, options: Options = Options()) -> HighlightPlan? {
         let clipSet = Set(album.clips)
         var items = album.moments.compactMap { m -> (SavedMoment, String)? in
             let clip = (m.fileName as NSString).deletingPathExtension + ".mov"
@@ -53,13 +80,30 @@ public enum HighlightPlanner {
         let per = min(full, max(options.minSegment, options.maxSeconds / Double(items.count)))
         // keep the moment inside the trimmed part: same before/after ratio as the clip
         let before = full > 0 ? per * clipBefore / full : 0
-        let segments = items.map { _, clip in
-            HighlightPlan.Segment(clip: clip, start: max(0, clipBefore - before), duration: per)
+        let segments = items.map { m, clip -> HighlightPlan.Segment in
+            var seg = HighlightPlan.Segment(clip: clip, start: max(0, clipBefore - before), duration: per)
+            // a made basket: the shot in slow motion (from just before the moment until just after it)
+            if m.isBasket {
+                let at = clipBefore - seg.start  // the moment, seconds into the segment
+                let lower = max(0, at - 1.0), upper = min(per, at + 0.4)
+                if upper - lower >= 0.5 { seg.slowMotion = lower...upper }
+            }
+            return seg
         }
-        return HighlightPlan(title: album.player.name.isEmpty ? "#\(album.player.number)" : album.player.name,
-                             subtitle: subtitle(number: album.player.number, gameTitle: gameTitle, date: date),
-                             segments: segments, titleSeconds: options.titleSeconds,
-                             fileName: "highlight_\(album.player.number).mp4")
+        var plan = HighlightPlan(title: album.player.name.isEmpty ? "#\(album.player.number)" : album.player.name,
+                                 subtitle: subtitle(number: album.player.number, gameTitle: gameTitle, date: date),
+                                 segments: segments, titleSeconds: options.titleSeconds,
+                                 fileName: "highlight_\(album.player.number).mp4")
+        plan.endCard = endCard(baskets: album.moments.filter(\.isBasket).count, moments: album.moments.count)
+        plan.music = music
+        return plan
+    }
+
+    static func endCard(baskets: Int, moments: Int) -> String {
+        var parts: [String] = []
+        if baskets > 0 { parts.append(baskets == 1 ? "סל אחד" : "\(baskets) סלים") }
+        parts.append(moments == 1 ? "רגע אחד" : "\(moments) רגעים")
+        return parts.joined(separator: " · ") + " 🏀"
     }
 
     static func subtitle(number: Int, gameTitle: String?, date: Date) -> String {

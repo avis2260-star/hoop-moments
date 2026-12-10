@@ -50,6 +50,8 @@ public enum GameCurator {
             if let s = subject(m) { perSubject[s, default: 0] += 1 }
             return true
         }
+        // marked by hand during the game: always
+        for m in ranked where m.isManual { _ = tryKeep(m, caps: false) }
         // our baskets first (marked by BasketLinker), up to half of the count
         var basketsKept = 0
         for m in ranked where m.isBasket && basketsKept < max(1, count / 2) {

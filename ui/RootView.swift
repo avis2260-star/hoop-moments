@@ -101,6 +101,7 @@ struct HomeScreen: View {
     @Binding var showSettings: Bool
     let continueToCamera: () -> Void
     @State private var showPastGames = false
+    @State private var showRemote = false
 
     var body: some View {
         NavigationStack {
@@ -165,11 +166,23 @@ struct HomeScreen: View {
                         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
                     }
                     .buttonStyle(.plain)
+
+                    Button { showRemote = true } label: {
+                        HStack {
+                            Label("שלט רחוק (בטלפון השני)", systemImage: "appletvremote.gen4").font(.headline)
+                            Spacer()
+                            Image(systemName: "chevron.left").foregroundStyle(.tertiary)
+                        }
+                        .padding()
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding()
             }
             .onAppear { vm.refreshPastGames() }
             .fullScreenCover(isPresented: $showPastGames) { PastGamesScreen(vm: vm) }
+            .fullScreenCover(isPresented: $showRemote) { RemoteScreen() }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     Button(action: continueToCamera) {
@@ -234,6 +247,7 @@ struct SetupScreen: View {
     @State private var pickMessage: String?
     @State private var mode: MarkMode = .none
     @State private var corners: [CGPoint] = []
+    @State private var courtNote: String?
     @State private var drag: (CGPoint, CGPoint)?
     @State private var draftOurs: BoundingBox?
 
@@ -313,7 +327,9 @@ struct SetupScreen: View {
             markButton("מגרש", symbol: "sportscourt", done: vm.settings.court != nil) {
                 corners = vm.settings.court?.corners.map { CGPoint(x: $0.x, y: $0.y) }
                     ?? [CGPoint(x: 0.15, y: 0.35), CGPoint(x: 0.85, y: 0.35), CGPoint(x: 0.98, y: 0.95), CGPoint(x: 0.02, y: 0.95)]
+                courtNote = nil
                 mode = .court
+                if vm.settings.court == nil { autoSuggestCourt() }  // first time: start from a suggestion
             }
             Spacer()
             Circle().fill(Color(hex: vm.settings.subject.color) ?? .orange).frame(width: 26, height: 26)
@@ -357,6 +373,7 @@ struct SetupScreen: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(instruction).font(.subheadline.bold())
+                if mode == .court, let courtNote { Text(courtNote).font(.footnote) }
                 if mode != .hoop, let reading = vm.scoreReading {
                     Text("קורא עכשיו: \(reading.ours.map(String.init) ?? "?") – \(reading.theirs.map(String.init) ?? "?")")
                         .font(.footnote.monospacedDigit())
@@ -368,6 +385,7 @@ struct SetupScreen: View {
                 Button { resizeHoop(1.15) } label: { Image(systemName: "plus.circle") }.accessibilityLabel("הגדל")
             }
             if mode == .court {
+                Button(action: autoSuggestCourt) { Label("הצע אוטומטית", systemImage: "wand.and.stars") }
                 Button("כל הפריים") {
                     vm.settings.court = nil
                     vm.saveSettings()
@@ -466,6 +484,20 @@ struct SetupScreen: View {
         } else if let ours = draftOurs {
             vm.settings.scoreboard = ScoreboardMark(ours: ours, theirs: box)
             draftOurs = nil
+        }
+    }
+
+    private func autoSuggestCourt() {
+        courtNote = "מחפש את המגרש…"
+        vm.suggestCourt { court in
+            if let court {
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                    corners = court.corners.map { CGPoint(x: $0.x, y: $0.y) }
+                }
+                courtNote = "זו ההצעה של האפליקציה. אפשר לגרור פינה כדי לדייק, ואז 'סיום'."
+            } else {
+                courtNote = "לא זוהה מגרש ברור. גררו את הפינות ידנית."
+            }
         }
     }
 
