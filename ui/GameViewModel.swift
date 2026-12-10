@@ -60,6 +60,8 @@ public final class GameViewModel: ObservableObject {
 
     // running game
     @Published public private(set) var telemetry = SessionTelemetry.Snapshot()
+    /// When the camera really started recording the game (the game clock counts from here).
+    @Published public private(set) var gameStartedAt: Date?
     @Published public private(set) var load: LoadController.Decision?
     @Published public private(set) var recording: GameRecorder.State = .idle
     @Published public private(set) var triggerState: TriggerIndicator = .watching
@@ -260,10 +262,14 @@ public final class GameViewModel: ObservableObject {
         saveSettings()
         AppOrientation.lockCurrentLandscapeSide()  // the tripod side, for the whole game
         gameOrientation = AppOrientation.captureOrientation
-        stopPreview { [weak self] in self?.launchSession() }
+        gameStartedAt = nil
+        telemetry = SessionTelemetry.Snapshot()
+        // build the game session while the preview camera stops (in parallel), start it once the camera is free
+        guard let session = makeSession() else { return }
+        stopPreview { [weak self] in self?.launch(session) }
     }
 
-    private func launchSession() {
+    private func makeSession() -> AutoCaptureSession? {
         do {
             let session: AutoCaptureSession
             switch mode {
@@ -278,28 +284,37 @@ public final class GameViewModel: ObservableObject {
                 c.camera.orientation = gameOrientation
                 session = try AutoCaptureSession(configuration: c, source: TriggerMomentSource(engine: engine), rois: config.rois)
             }
-            telemetrySink.reset()
-            loadController.reset()
-            session.timing = telemetrySink
-            session.onEvent = { [weak self] event in self?.handle(event) }
-            self.session = session
-            session.start { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .success:
-                    self.flow.send(.started)
-                    self.lastInteraction = Date()
-                    UIApplication.shared.isIdleTimerDisabled = true  // the screen must not lock mid-game
-                    self.startTicker()
-                case let .failure(e):
-                    self.session = nil
-                    self.flow.send(.error(e))
-                }
-            }
+            return session
         } catch let e as CaptureError {
+            stopPreview()
             flow.send(.error(e))
         } catch {
+            stopPreview()
             flow.send(.error(.sessionConfigurationFailed(String(describing: error))))
+        }
+        return nil
+    }
+
+    private func launch(_ session: AutoCaptureSession) {
+        telemetrySink.reset()
+        loadController.reset()
+        session.timing = telemetrySink
+        session.onEvent = { [weak self] event in self?.handle(event) }
+        self.session = session
+        session.start { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                self.telemetrySink.restartClock()
+                self.gameStartedAt = Date()
+                self.flow.send(.started)
+                self.lastInteraction = Date()
+                UIApplication.shared.isIdleTimerDisabled = true  // the screen must not lock mid-game
+                self.startTicker()
+            case let .failure(e):
+                self.session = nil
+                self.flow.send(.error(e))
+            }
         }
     }
 

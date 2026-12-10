@@ -229,7 +229,11 @@ public struct LivePreviewScreen: View {
 
     private var bottomBar: some View {
         HStack {
-            Text(elapsed).font(.title3.monospacedDigit()).foregroundStyle(.white)
+            // ticks every second from the moment the camera really started
+            TimelineView(.periodic(from: vm.gameStartedAt ?? Date(), by: 1)) { context in
+                Text(Self.clock(vm.gameStartedAt.map { context.date.timeIntervalSince($0) } ?? 0))
+                    .font(.title3.monospacedDigit()).foregroundStyle(.white)
+            }
             if let free = vm.telemetry.usableStorageBytes {
                 Text("\(free / 1_000_000_000) GB פנויים").font(.footnote).foregroundStyle(.white.opacity(0.8))
             }
@@ -244,8 +248,8 @@ public struct LivePreviewScreen: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private var elapsed: String {
-        let s = Int(vm.telemetry.elapsed)
+    static func clock(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds))
         return String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
     }
 

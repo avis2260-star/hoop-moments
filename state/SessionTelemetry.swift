@@ -77,7 +77,7 @@ public final class SessionTelemetry: TimingSink {
     private var frameTimes: [TimeInterval] = []
     private var snapshotBase = Snapshot()
     private let clock: () -> TimeInterval
-    private let started: TimeInterval
+    private var started: TimeInterval
 
     /// - Parameters:
     ///   - window: samples kept per stage for mean/p95.
@@ -156,7 +156,14 @@ public final class SessionTelemetry: TimingSink {
             samples = [:]
             frameTimes = []
             snapshotBase = Snapshot()
+            started = clock()
         }
+    }
+
+    /// The game really started (camera running): elapsed counts from now.
+    public func restartClock() {
+        let now = clock()
+        locked { started = now }
     }
 
     // MARK: - Reading

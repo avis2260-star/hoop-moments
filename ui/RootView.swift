@@ -217,6 +217,20 @@ struct SetupScreen: View {
             }
             .padding()
         }
+        .overlay {
+            // instant feedback while the game camera starts
+            if vm.flow.phase == .starting {
+                ZStack {
+                    Color.black.opacity(0.65).ignoresSafeArea()
+                    VStack(spacing: 14) {
+                        ProgressView().controlSize(.large).tint(.white)
+                        Text("מתחיל צילום…").font(.title3.bold()).foregroundStyle(.white)
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: vm.flow.phase == .starting)
         .statusBarHidden(true)
         .onAppear { vm.startPreview() }
     }
