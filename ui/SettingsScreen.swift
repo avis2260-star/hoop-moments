@@ -25,6 +25,13 @@ public struct SettingsScreen: View {
                 subjectSection
                 outputSection
                 Section("צילום") {
+                    Toggle(isOn: $vm.settings.smartZoom) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("זום חכם")
+                            Text("המצלמה נשארת רחבה במשחק כדי לא לפספס. אחרי המשחק: תמונות בתקריב על השחקן, וקליפים שנכנסים לזום ברגע ויוצאים ממנו.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     Picker("זום", selection: $vm.settings.lens) {
                         ForEach(MomentSettings.Lens.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }

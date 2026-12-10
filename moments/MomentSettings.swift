@@ -73,6 +73,8 @@ public struct MomentSettings: Equatable, Codable, Sendable {
     public var candidateBudget: Int?
     /// Keep the full-game recording after the clips are cut.
     public var keepFullRecording = false
+    /// Close-ups made after the game: photos cropped around the player, clips that zoom in and out.
+    public var smartZoom = true
     /// Team list (number + full name). In team mode the app reads every player's number, tags each moment
     /// with the player, gives every listed player a fair share of the photos and builds personal albums.
     public var roster: [RosterPlayer] = []
@@ -130,7 +132,7 @@ public struct MomentSettings: Equatable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case subject, opponentColor, photoCount, output, kinds, lens, court, clipBefore, clipAfter, minGapSeconds, expectedMinutes,
-             candidateBudget, keepFullRecording, roster, gameTitle, hoop, scoreboard
+             candidateBudget, keepFullRecording, roster, gameTitle, hoop, scoreboard, smartZoom
     }
 
     public init(from decoder: Decoder) throws {
@@ -148,6 +150,7 @@ public struct MomentSettings: Equatable, Codable, Sendable {
         expectedMinutes = try c.decodeIfPresent(Double.self, forKey: .expectedMinutes) ?? expectedMinutes
         candidateBudget = try c.decodeIfPresent(Int.self, forKey: .candidateBudget)
         keepFullRecording = try c.decodeIfPresent(Bool.self, forKey: .keepFullRecording) ?? keepFullRecording
+        smartZoom = try c.decodeIfPresent(Bool.self, forKey: .smartZoom) ?? smartZoom
         roster = try c.decodeIfPresent([RosterPlayer].self, forKey: .roster) ?? []
         gameTitle = try c.decodeIfPresent(String.self, forKey: .gameTitle)
         hoop = try c.decodeIfPresent(HoopMark.self, forKey: .hoop)

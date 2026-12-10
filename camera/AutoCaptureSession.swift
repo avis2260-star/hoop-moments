@@ -311,6 +311,11 @@ extension AutoCaptureSession {
                 return completion(.failure(.storageWriteFailed(String(describing: error))))
             }
             let photos = settings.output.wantsPhotos ? plan.kept : []
+            // close-ups made after the game: photos cropped around the player
+            if settings.smartZoom && !photos.isEmpty {
+                progress?("close-ups")
+                PhotoCloseUp.apply(to: photos, in: directory)
+            }
             // for "previous games": title, date, roster, baskets
             let summary = GameSummary(title: settings.gameTitle, date: startedAt, roster: settings.roster, baskets: baskets)
             try? summary.jsonData().write(to: directory.appendingPathComponent(GameSummary.fileName))
@@ -318,7 +323,18 @@ extension AutoCaptureSession {
                 return completion(.success(GameResult(directory: directory, photos: photos, clips: [], problems: problems,
                                                       kept: plan.kept, baskets: baskets)))
             }
-            ClipExporter.export(plan.clips, from: recording, to: directory, progress: { done, total in
+            // clips that push in on the moment and pull back out
+            var moves: [String: SmartFraming.Move] = [:]
+            if settings.smartZoom, let start = recorder?.startTime {
+                let byIndex = Dictionary(plan.kept.map { ($0.index, $0) }, uniquingKeysWith: { a, _ in a })
+                for c in plan.clips {
+                    guard let m = byIndex[c.momentIndex] else { continue }
+                    let aspect = m.width > 0 && m.height > 0 ? Double(m.width) / Double(m.height) : 16.0 / 9.0
+                    moves[c.fileName] = SmartFraming.clipMove(m.region, frameAspect: aspect,
+                                                              momentAt: (m.mediaTime - start) - c.start, duration: c.duration)
+                }
+            }
+            ClipExporter.export(plan.clips, from: recording, to: directory, moves: moves, progress: { done, total in
                 progress?("clip \(done)/\(total)")
             }) { failures in
                 problems += failures.map { "\($0.key): \($0.value)" }
