@@ -257,9 +257,12 @@ extension AutoCaptureSession {
         }
         let saved = storage.savedMoments
         let events = (source as? GameEventMonitor)?.events ?? GameEvents()
+        // choosing, deleting thousands of files and cutting clips: off the main thread, result on main
+        let completion: (Result<GameResult, CaptureError>) -> Void = { r in DispatchQueue.main.async { completion(r) } }
         stop { [weak self] in
             guard let self else { return }
             let recorder = self.recorder
+            DispatchQueue.global(qos: .userInitiated).async {
             let (moments, baskets) = BasketLinker.annotate(saved, baskets: BasketLinker.baskets(from: events), hoop: settings.hoop)
             if !events.nets.isEmpty || !events.scores.isEmpty {
                 struct Report: Codable { let events: GameEvents; let baskets: [BasketLinker.Basket] }
@@ -293,6 +296,7 @@ extension AutoCaptureSession {
                 let clips = plan.clips.map(\.fileName).filter { failures[$0] == nil }
                 completion(.success(GameResult(directory: directory, photos: photos, clips: clips, problems: problems,
                                                kept: plan.kept, baskets: baskets)))
+            }
             }
         }
     }

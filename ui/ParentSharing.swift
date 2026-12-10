@@ -63,12 +63,17 @@ struct ParentSendingSection: View {
     let directory: URL
     @State private var composing: ParentMessage?
     @State private var sharing: ParentMessage?
+    @State private var note: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("שליחה להורים").font(.headline)
             Text("לכל שחקן: סרטון אישי והתמונות הכי טובות, מוכנים לשליחה. נשאר רק ללחוץ 'שלח'.")
                 .font(.footnote).foregroundStyle(.secondary)
+            if let note { Text(note).font(.footnote).foregroundStyle(.orange) }
+            if vm.albums.allSatisfy(\.isEmpty) {
+                Text("אין עדיין רגעים של שחקנים מהרשימה במשחק הזה.").font(.footnote).foregroundStyle(.secondary)
+            }
             ForEach(vm.albums.filter { !$0.isEmpty }) { album in
                 HStack(spacing: 10) {
                     Text("\(album.player.number)").font(.headline.monospacedDigit()).frame(width: 34)
@@ -77,10 +82,17 @@ struct ParentSendingSection: View {
                         Text(status(album)).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if !album.clips.isEmpty, vm.highlights[album.player.number] == nil {
-                        Button { vm.makeHighlight(for: album) } label: { Image(systemName: "film.stack") }
+                    if vm.highlights[album.player.number] == nil {
+                        Button {
+                            if album.clips.isEmpty {
+                                note = "לשחקן \(album.player.displayName) אין קליפים. הסרטון האישי נבנה מקליפים: בהגדרות בחרו 'קליפים' או 'תמונות וקליפים' לפני המשחק."
+                            } else {
+                                vm.makeHighlight(for: album)
+                            }
+                        } label: { Image(systemName: "film.stack") }
+                            .opacity(album.clips.isEmpty ? 0.4 : 1)
                             .disabled(vm.highlightsInProgress.contains(album.player.number))
-                            .accessibilityLabel("צור סרטון אישי")
+                            .accessibilityLabel(album.clips.isEmpty ? "סרטון אישי (אין קליפים)" : "צור סרטון אישי")
                     }
                     if let url = vm.highlights[album.player.number] {
                         ShareLink(item: url) { Image(systemName: "play.rectangle.fill") }
@@ -98,8 +110,15 @@ struct ParentSendingSection: View {
                 }
                 Divider()
             }
-            Button("צור סרטון אישי לכל השחקנים") { vm.makeAllHighlights() }
-                .disabled(!vm.highlightsInProgress.isEmpty)
+            Button("צור סרטון אישי לכל השחקנים") {
+                if vm.albums.allSatisfy({ $0.clips.isEmpty }) {
+                    note = "אין קליפים במשחק הזה, ולכן אין ממה לבנות סרטון. בהגדרות בחרו 'קליפים' או 'תמונות וקליפים' לפני המשחק."
+                } else {
+                    note = nil
+                    vm.makeAllHighlights()
+                }
+            }
+            .disabled(!vm.highlightsInProgress.isEmpty)
         }
         .sheet(item: $composing) { message in
             MessageComposer(message: message, directory: directory) { result in

@@ -18,9 +18,18 @@ public struct RootView: View {
         _vm = StateObject(wrappedValue: viewModel())
     }
 
-    public var body: some View {
-        Group {
-            switch vm.flow.phase {
+    /// Camera screens (setup, starting, game) share one preview behind them, so the picture is never
+    /// re-attached to a running camera (that froze the screen for seconds when starting / finishing).
+    private var showsCamera: Bool {
+        switch vm.flow.phase {
+        case .setup, .starting: return cameraSetup
+        case .running: return true
+        default: return false
+        }
+    }
+
+    @ViewBuilder private var screens: some View {
+        switch vm.flow.phase {
             case .setup, .starting:
                 if cameraSetup {
                     SetupScreen(vm: vm, showGuide: $showGuide, showSettings: $showSettings) {
@@ -54,6 +63,16 @@ public struct RootView: View {
                 })
                 .orientation(.portrait)
             }
+    }
+
+    public var body: some View {
+        ZStack {
+            if showsCamera {
+                Color.black.ignoresSafeArea()
+                CameraPreview(view: vm.previewView, fill: vm.previewFill) { vm.interfaceOrientationChanged($0) }
+                    .ignoresSafeArea()
+            }
+            screens
         }
         .environment(\.layoutDirection, .rightToLeft)
         .overlay {
@@ -177,10 +196,7 @@ struct SetupScreen: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            // court marking shows the whole picture (fit) on the same camera view: corners may be at its edges
-            CameraPreview(session: vm.activeCaptureSession, fill: mode != .court) { vm.interfaceOrientationChanged($0) }
-                .ignoresSafeArea()
+            // the camera picture is drawn by RootView behind this screen; court marking shows it whole (fit)
             OverlayLayer(court: mode == .court ? nil : vm.settings.court, people: mode == .none ? vm.previewPeople : [],
                          fill: mode != .court, hoop: vm.settings.hoop, scoreboard: shownScoreboard)
                 .ignoresSafeArea()
@@ -233,6 +249,8 @@ struct SetupScreen: View {
         .animation(.easeOut(duration: 0.15), value: vm.flow.phase == .starting)
         .statusBarHidden(true)
         .onAppear { vm.startPreview() }
+        .onChange(of: mode) { m in vm.previewFill = m != .court }
+        .onDisappear { vm.previewFill = true }
     }
 
     // MARK: - Bars

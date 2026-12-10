@@ -26,6 +26,12 @@ public struct ResultsScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         summary(result)
+                        if result.photos.isEmpty && result.clips.isEmpty {
+                            Label("לא נקלטו רגעים במשחק הזה. בדרך כלל זה קורה כשאין שחקנים בתמונה, או כשצבע החולצה לא תואם. במסך ההצבה בודקים שיש מסגרות סביב השחקנים.",
+                                  systemImage: "info.circle")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                         if !vm.albums.isEmpty {
                             ParentSendingSection(vm: vm, directory: result.directory)
                             albumsSection(result)
@@ -44,8 +50,15 @@ public struct ResultsScreen: View {
                 .navigationTitle("הרגעים מהמשחק")
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
-                        ShareLink(items: urls(result, photos: result.photos, clips: result.clips)) {
-                            Image(systemName: "square.and.arrow.up")
+                        let items = urls(result, photos: result.photos, clips: result.clips)
+                        if items.isEmpty {
+                            Button { saveMessage = "אין עדיין מה לשתף: לא נשמרו תמונות או קליפים במשחק הזה." } label: {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                            .accessibilityLabel("שיתוף (אין רגעים)")
+                        } else {
+                            ShareLink(items: items) { Image(systemName: "square.and.arrow.up") }
+                                .accessibilityLabel("שתף את כל הרגעים")
                         }
                     }
                     ToolbarItem(placement: .cancellationAction) {
@@ -74,7 +87,7 @@ public struct ResultsScreen: View {
                 }
             }
             Button {
-                save(r, photos: r.photos, clips: r.clips)
+                save(r, photos: r.photos, clips: r.clips, album: gameAlbumName)
             } label: {
                 Label(saving ? "שומר…" : "שמור הכול בתמונות", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
             }
@@ -90,7 +103,7 @@ public struct ResultsScreen: View {
             Text("אלבומים אישיים").font(.headline)
             ForEach(vm.albums) { album in
                 NavigationLink {
-                    PlayerAlbumScreen(album: album, directory: r.directory) { save(r, photos: album.photos, clips: album.clips, album: album.player.name) }
+                    PlayerAlbumScreen(album: album, directory: r.directory) { save(r, photos: album.photos, clips: album.clips, album: "\(gameAlbumName) · \(album.player.displayName)") }
                 } label: {
                     HStack {
                         Text("\(album.player.number)").font(.headline.monospacedDigit()).frame(width: 34)
@@ -106,13 +119,28 @@ public struct ResultsScreen: View {
         }
     }
 
-    private func save(_ r: GameResult, photos: [SavedMoment], clips: [String], album: String? = nil) {
+    /// "משחק נגד מכבי · 10.12.2026" — one album per game in the Photos folder "רגעים".
+    private var gameAlbumName: String {
+        let f = DateFormatter()
+        f.dateFormat = "d.M.yyyy"
+        let date = f.string(from: vm.gameDate ?? Date())
+        if let title = vm.settings.gameTitle, !title.isEmpty { return "\(title) · \(date)" }
+        return "משחק · \(date)"
+    }
+
+    private func save(_ r: GameResult, photos: [SavedMoment], clips: [String], album: String) {
+        guard !photos.isEmpty || !clips.isEmpty else {
+            saveMessage = "אין עדיין תמונות או קליפים לשמור."
+            return
+        }
         saving = true
         PhotosSaver.save(photos: photos.map { r.directory.appendingPathComponent($0.fileName) },
-                         videos: clips.map { r.directory.appendingPathComponent($0) }) { outcome in
+                         videos: clips.map { r.directory.appendingPathComponent($0) }, album: album) { outcome in
             saving = false
             switch outcome {
-            case let .success(n): saveMessage = "נשמרו \(n) פריטים באפליקציית תמונות" + (album.map { " (\($0))" } ?? "")
+            case let .success(n, inAlbum):
+                saveMessage = inAlbum ? "נשמרו \(n) פריטים בתמונות › אלבומים › רגעים › \(album)"
+                    : "נשמרו \(n) פריטים באפליקציית תמונות (בלי אלבום: אין הרשאה מלאה לתמונות)"
             case .denied: saveMessage = "אין הרשאה לשמור בתמונות. אפשר לאשר בהגדרות > פרטיות > תמונות."
             case let .failed(m): saveMessage = "השמירה נכשלה: \(m)"
             }
@@ -231,23 +259,87 @@ struct PhotoDetail: View {
 }
 
 /// Saves into the Photos library with add-only permission.
+/// Saves to the Photos app, organised: folder "רגעים" › one album per game (and per player).
+/// Without full library access (needed to create albums) the items are saved without an album.
 enum PhotosSaver {
-    enum Outcome { case success(Int), denied, failed(String) }
+    enum Outcome { case success(Int, inAlbum: Bool), denied, failed(String) }
+    static let folderName = "רגעים"
 
-    static func save(photos: [URL], videos: [URL], completion: @escaping (Outcome) -> Void) {
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
-                return DispatchQueue.main.async { completion(.denied) }
+    static func save(photos: [URL], videos: [URL], album: String, completion: @escaping (Outcome) -> Void) {
+        let done: (Outcome) -> Void = { o in DispatchQueue.main.async { completion(o) } }
+        PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
+            if status == .authorized {
+                saveIntoAlbum(photos: photos, videos: videos, album: album) { ok in
+                    if ok { done(.success(photos.count + videos.count, inAlbum: true)) }
+                    else { saveLoose(photos: photos, videos: videos, done: done) }  // album failed: still save
+                }
+            } else {
+                saveLoose(photos: photos, videos: videos, done: done)
             }
+        }
+    }
+
+    private static func saveLoose(photos: [URL], videos: [URL], done: @escaping (Outcome) -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else { return done(.denied) }
             PHPhotoLibrary.shared().performChanges({
                 for url in photos { PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: url, options: nil) }
                 for url in videos { PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: url, options: nil) }
             }) { ok, error in
-                DispatchQueue.main.async {
-                    completion(ok ? .success(photos.count + videos.count) : .failed(error?.localizedDescription ?? "?"))
-                }
+                done(ok ? .success(photos.count + videos.count, inAlbum: false) : .failed(error?.localizedDescription ?? "?"))
             }
         }
+    }
+
+    private static func saveIntoAlbum(photos: [URL], videos: [URL], album: String, completion: @escaping (Bool) -> Void) {
+        let existingFolder = fetchFolder()
+        let existingAlbum = fetchAlbum(named: album, in: existingFolder)
+        PHPhotoLibrary.shared().performChanges({
+            // folder "רגעים" (created once)
+            var folderRequest: PHCollectionListChangeRequest?
+            if let f = existingFolder { folderRequest = PHCollectionListChangeRequest(for: f) }
+            else { folderRequest = PHCollectionListChangeRequest.creationRequestForCollectionList(withTitle: folderName) }
+            // the game's / player's album inside it
+            let albumRequest: PHAssetCollectionChangeRequest?
+            if let a = existingAlbum {
+                albumRequest = PHAssetCollectionChangeRequest(for: a)
+            } else {
+                let create = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: album)
+                folderRequest?.addChildCollections([create.placeholderForCreatedAssetCollection] as NSArray)
+                albumRequest = create
+            }
+            var placeholders: [PHObjectPlaceholder] = []
+            for url in photos {
+                let r = PHAssetCreationRequest.forAsset()
+                r.addResource(with: .photo, fileURL: url, options: nil)
+                if let p = r.placeholderForCreatedAsset { placeholders.append(p) }
+            }
+            for url in videos {
+                let r = PHAssetCreationRequest.forAsset()
+                r.addResource(with: .video, fileURL: url, options: nil)
+                if let p = r.placeholderForCreatedAsset { placeholders.append(p) }
+            }
+            albumRequest?.addAssets(placeholders as NSArray)
+        }) { ok, _ in completion(ok) }
+    }
+
+    private static func fetchFolder() -> PHCollectionList? {
+        let options = PHFetchOptions()
+        options.predicate = NSPredicate(format: "localizedTitle = %@", folderName)
+        return PHCollectionList.fetchCollectionLists(with: .folder, subtype: .any, options: options).firstObject
+    }
+
+    private static func fetchAlbum(named name: String, in folder: PHCollectionList?) -> PHAssetCollection? {
+        guard let folder else { return nil }
+        let children = PHCollection.fetchCollections(in: folder, options: nil)
+        var found: PHAssetCollection?
+        children.enumerateObjects { c, _, stop in
+            if let a = c as? PHAssetCollection, a.localizedTitle == name {
+                found = a
+                stop.pointee = true
+            }
+        }
+        return found
     }
 }
 #endif

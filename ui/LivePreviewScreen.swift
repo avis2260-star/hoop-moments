@@ -11,18 +11,21 @@ import UIKit
 /// Live camera picture (AVCaptureVideoPreviewLayer). `fill` = whole screen (edges of the 16:9 picture
 /// cropped, the default); otherwise the whole picture with bars (marking the court).
 /// The picture is rotated with the interface; `onOrientation` reports landscape-side changes.
+/// Shows the VM's single preview view. Its session is attached by the view model only while the camera
+/// is stopped: attaching or detaching a *running* session blocks the main thread for seconds.
 public struct CameraPreview: UIViewRepresentable {
-    public let session: AVCaptureSession?
+    public let view: PreviewView
     public var fill: Bool
     public var onOrientation: ((UIInterfaceOrientation) -> Void)?
 
-    public init(session: AVCaptureSession?, fill: Bool = true, onOrientation: ((UIInterfaceOrientation) -> Void)? = nil) {
-        self.session = session
+    public init(view: PreviewView, fill: Bool = true, onOrientation: ((UIInterfaceOrientation) -> Void)? = nil) {
+        self.view = view
         self.fill = fill
         self.onOrientation = onOrientation
     }
 
     public final class PreviewView: UIView {
+        public convenience init() { self.init(frame: .zero) }
         override public class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
         var onOrientation: ((UIInterfaceOrientation) -> Void)?
@@ -57,10 +60,9 @@ public struct CameraPreview: UIViewRepresentable {
     }
 
     public func makeUIView(context: Context) -> PreviewView {
-        let v = PreviewView()
+        let v = view
         v.backgroundColor = .black
         v.previewLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
-        v.previewLayer.session = session
         v.onOrientation = onOrientation
         return v
     }
@@ -68,10 +70,7 @@ public struct CameraPreview: UIViewRepresentable {
     public func updateUIView(_ v: PreviewView, context: Context) {
         v.previewLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         v.onOrientation = onOrientation
-        if v.previewLayer.session !== session {
-            v.previewLayer.session = session
-            v.updateRotation()
-        }
+        v.updateRotation()
     }
 }
 
@@ -167,11 +166,11 @@ public struct LivePreviewScreen: View {
 
     public var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            // the camera picture is drawn by RootView behind this screen (one preview for setup and game)
             if dimmed {
+                Color.black.ignoresSafeArea()
                 DimmedGameView(vm: vm)
             } else {
-                CameraPreview(session: vm.activeCaptureSession).ignoresSafeArea()
                 OverlayLayer(court: vm.mode == .players ? vm.settings.court : nil,
                              roi: vm.mode == .hoop ? vm.advanced.roi : nil,
                              hoop: vm.mode == .players ? vm.settings.hoop : nil)
@@ -201,7 +200,10 @@ public struct LivePreviewScreen: View {
         .environment(\.layoutDirection, .rightToLeft)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
-        .onAppear { AppOrientation.lockCurrentLandscapeSide() }
+        .onAppear {
+            AppOrientation.lockCurrentLandscapeSide()
+            vm.gameScreenShown()
+        }
         .confirmationDialog("לסיים את הצילום?", isPresented: $confirmFinish, titleVisibility: .visible) {
             Button("סיים ובחר את הרגעים", role: .destructive) { vm.finishGame() }
             Button("המשך לצלם", role: .cancel) {}

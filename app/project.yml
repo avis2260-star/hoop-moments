@@ -24,6 +24,7 @@ targets:
         CFBundleDevelopmentRegion: he
         NSCameraUsageDescription: "המצלמה מצלמת את המשחק ובוחרת את הרגעים. שום דבר לא נשלח מהטלפון."
         NSPhotoLibraryAddUsageDescription: "כדי לשמור את התמונות והקליפים שנבחרו באפליקציית תמונות."
+        NSPhotoLibraryUsageDescription: "כדי לסדר את התמונות בתיקיית 'רגעים' ובאלבום לכל משחק ולכל שחקן."
         UILaunchScreen: {}
         UIRequiresFullScreen: true
         UIStatusBarHidden: false

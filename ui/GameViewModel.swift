@@ -50,7 +50,10 @@ public final class GameViewModel: ObservableObject {
     @Published public private(set) var banner: AppError?
 
     // setup preview
-    @Published public private(set) var previewSession: AVCaptureSession?
+    /// The one camera picture for setup and game (RootView shows it behind both screens).
+    public let previewView = CameraPreview.PreviewView()
+    /// Fill the screen (default) or show the whole picture (court marking).
+    @Published public var previewFill = true
     @Published public private(set) var advice: FramingAdvisor.Advice = .noPlayers
     /// People seen in the preview, normalized boxes (for the overlay and tap-to-pick).
     @Published public private(set) var previewPeople: [CGRect] = []
@@ -62,6 +65,8 @@ public final class GameViewModel: ObservableObject {
     @Published public private(set) var telemetry = SessionTelemetry.Snapshot()
     /// When the camera really started recording the game (the game clock counts from here).
     @Published public private(set) var gameStartedAt: Date?
+    /// Date of the finished game (for album names).
+    public private(set) var gameDate: Date?
     @Published public private(set) var load: LoadController.Decision?
     @Published public private(set) var recording: GameRecorder.State = .idle
     @Published public private(set) var triggerState: TriggerIndicator = .watching
@@ -186,12 +191,14 @@ public final class GameViewModel: ObservableObject {
                 }
             }
         }
+        attachPreview(camera.session)  // before startRunning: attaching to a running session blocks
         camera.start { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success: self.previewSession = camera.session
+            case .success: break
             case let .failure(e):
                 self.previewCamera = nil
+                self.attachPreview(nil)
                 self.flow.send(.start)  // setup -> starting so the error returns to setup when dismissed
                 self.flow.send(.error(e))
             }
@@ -204,7 +211,7 @@ public final class GameViewModel: ObservableObject {
         previewCamera = nil
         // detach the preview only after the session stopped: detaching a running session blocks the main thread
         camera.stop { [weak self] in
-            if self?.previewCamera == nil { self?.previewSession = nil }
+            if self?.previewCamera == nil { self?.attachPreview(nil) }
             done?()
         }
     }
@@ -263,6 +270,7 @@ public final class GameViewModel: ObservableObject {
         AppOrientation.lockCurrentLandscapeSide()  // the tripod side, for the whole game
         gameOrientation = AppOrientation.captureOrientation
         gameStartedAt = nil
+        gameDate = Date()
         telemetry = SessionTelemetry.Snapshot()
         // build the game session while the preview camera stops (in parallel), start it once the camera is free
         guard let session = makeSession() else { return }
@@ -301,6 +309,7 @@ public final class GameViewModel: ObservableObject {
         session.timing = telemetrySink
         session.onEvent = { [weak self] event in self?.handle(event) }
         self.session = session
+        attachPreview(session.camera.session)  // the preview camera is stopped: attaching now is instant
         session.start { [weak self] result in
             guard let self else { return }
             switch result {
@@ -313,9 +322,20 @@ public final class GameViewModel: ObservableObject {
                 self.startTicker()
             case let .failure(e):
                 self.session = nil
+                self.attachPreview(nil)
                 self.flow.send(.error(e))
             }
         }
+    }
+
+    /// Attach / detach the preview only while that camera is stopped (never on a running session).
+    private func attachPreview(_ s: AVCaptureSession?) {
+        if previewView.previewLayer.session !== s { previewView.previewLayer.session = s }
+    }
+
+    /// The game screen is up: the clock counts from what the user sees.
+    public func gameScreenShown() {
+        if case .running = flow.phase { gameStartedAt = Date() }
     }
 
     private func handle(_ event: AutoCaptureSession.Event) {
@@ -402,7 +422,10 @@ public final class GameViewModel: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = false
         if mode == .hoop {
             let saved = session.storage.savedMoments
-            session.stop { [weak self] in self?.flow.send(.finished(photos: saved.count, clips: 0)) }
+            session.stop { [weak self] in
+                self?.attachPreview(nil)
+                self?.flow.send(.finished(photos: saved.count, clips: 0))
+            }
             return
         }
         session.finishGame(progress: { [weak self] p in
@@ -412,6 +435,7 @@ public final class GameViewModel: ObservableObject {
             }
         }) { [weak self] result in
             guard let self else { return }
+            self.attachPreview(nil)  // the camera has stopped by now
             switch result {
             case let .success(r):
                 self.result = r
@@ -428,7 +452,7 @@ public final class GameViewModel: ObservableObject {
     private func abortGame() {
         ticker = nil
         UIApplication.shared.isIdleTimerDisabled = false
-        session?.stop()
+        session?.stop { [weak self] in self?.attachPreview(nil) }
         session = nil
     }
 
@@ -486,8 +510,6 @@ public final class GameViewModel: ObservableObject {
         advisor = FramingAdvisor()
     }
 
-    /// Preview layer source for the live screen: the game's camera while running, else the setup camera.
-    public var activeCaptureSession: AVCaptureSession? { session?.camera.session ?? previewSession }
 }
 /// A value shared between the main thread and the camera queues.
 final class LockedBox<T> {
