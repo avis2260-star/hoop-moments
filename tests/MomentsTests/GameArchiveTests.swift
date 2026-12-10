@@ -80,3 +80,33 @@ final class GameArchiveTests: XCTestCase {
         XCTAssertTrue(GameArchive.list(root: root).isEmpty)
     }
 }
+
+final class UnfinishedGameTests: XCTestCase {
+    func testAnUnfinishedGameIsFoundAndRecovered() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("unfinished-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var st = StorageService.Settings()
+        st.reserveBytes = 0
+        let storage = StorageService(root: root, settings: st)
+        let session = try storage.beginSession()
+        for i in 0..<6 {
+            _ = try storage.save(CapturedImage(data: Data([UInt8(i + 1)]), fileExtension: "heic", timestamp: Double(i) * 20, width: 10, height: 10),
+                                 for: MomentCandidate(timestamp: Double(i) * 20, reason: "jump", score: 0.5 + Double(i) / 100,
+                                                      tags: ["jump"], subjectID: i))
+        }
+        // the app stopped here: no "finish game"
+        XCTAssertEqual(GameArchive.unfinished(root: root, excluding: session.directory).count, 0, "the running game is not offered")
+        let found = GameArchive.unfinished(root: root)
+        XCTAssertEqual(found.map(\.moments), [6])
+        var s = MomentSettings(subject: .team(color: "#f05121"))
+        s.photoCount = 3
+        s.minGapSeconds = 0
+        s.output = .both
+        let game = try XCTUnwrap(GameArchive.recover(found[0].directory, settings: s))
+        XCTAssertEqual(game.photos.count, 3)
+        XCTAssertTrue(game.clips.isEmpty)
+        XCTAssertEqual(game.title, "שוחזר")
+        XCTAssertTrue(GameArchive.unfinished(root: root).isEmpty)
+        XCTAssertEqual(GameArchive.list(root: root).count, 1)
+    }
+}

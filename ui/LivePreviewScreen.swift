@@ -221,6 +221,7 @@ public struct LivePreviewScreen: View {
             Chip(text: vm.triggerState.label, symbol: triggerSymbol, tint: triggerTint)
             Spacer()
             if case .recording = vm.recording { Chip(text: "REC", symbol: "record.circle", tint: .red) }
+            if vm.trial { Chip(text: "בדיקה · 2 דק׳", symbol: "stopwatch", tint: .yellow) }
             ThermalChip(level: vm.telemetry.device.thermal)
             BatteryChip(status: vm.telemetry.device)
             if let load = vm.load, load.level != .normal {

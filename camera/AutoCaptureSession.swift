@@ -182,6 +182,9 @@ public final class AutoCaptureSession {
         (source as? DetectorCadenceAdjustable)?.setDetectorEveryNFrames(detectorEveryNFrames)
     }
 
+    /// Net / scoreboard events so far (game mode with a hoop or scoreboard marked).
+    public var gameEvents: GameEvents? { (source as? GameEventMonitor)?.events }
+
     /// Free bytes for photos (after the reserve), or nil before the session started.
     public var usableStorageBytes: Int64? { storage.session == nil ? nil : storage.usableBytes() }
 

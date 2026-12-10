@@ -100,3 +100,36 @@ public enum GameArchive {
         return f.date(from: String(name.prefix(19)))
     }
 }
+
+// MARK: - Games that never finished (app closed, battery died)
+
+extension GameArchive {
+    /// Game folders with saved moments but no selection (the app stopped before "finish game").
+    public static func unfinished(root: URL, excluding current: URL? = nil) -> [(directory: URL, moments: Int)] {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return [] }
+        return dirs.compactMap { dir in
+            guard dir.standardizedFileURL != current?.standardizedFileURL,
+                  !fm.fileExists(atPath: dir.appendingPathComponent("selection.json").path),
+                  let moments = try? StorageService.readManifest(in: dir), !moments.isEmpty else { return nil }
+            return (dir, moments.count)
+        }
+        .sorted { $0.directory.lastPathComponent > $1.directory.lastPathComponent }
+    }
+
+    /// Chooses the best photos of an unfinished game with these settings (photos only: an unfinished
+    /// recording cannot be cut) and makes it a normal finished game.
+    @discardableResult
+    public static func recover(_ directory: URL, settings: MomentSettings) throws -> ArchivedGame? {
+        let saved = try StorageService.readManifest(in: directory)
+        var s = settings
+        s.output = .photos
+        let plan = GameCurator.plan(saved, settings: s)
+        try GameCurator.apply(plan, settings: s, in: directory, fileSystem: DiskFileSystem())
+        let date = folderDate(directory.lastPathComponent) ?? Date()
+        let summary = GameSummary(title: (settings.gameTitle.map { $0 + " · " } ?? "") + "שוחזר", date: date,
+                                  roster: settings.roster, baskets: [])
+        try summary.jsonData().write(to: directory.appendingPathComponent(GameSummary.fileName))
+        return load(directory)
+    }
+}

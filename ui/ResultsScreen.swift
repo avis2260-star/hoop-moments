@@ -47,6 +47,16 @@ public struct ResultsScreen: View {
                         if !result.problems.isEmpty {
                             Text("\(result.problems.count) קבצים לא עובדו").font(.footnote).foregroundStyle(.secondary)
                         }
+                        if let diagnostics = vm.diagnosticsURL {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ShareLink(item: diagnostics) {
+                                    Label("שלח קובץ אבחון", systemImage: "stethoscope")
+                                }
+                                Text("קובץ קטן על המשחק (כמה רגעים נקלטו, חום וסוללה, זיהוי סלים וניקוד), בלי תמונות, שמות או טלפונים. עוזר לכוון את הזיהוי.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(.top, 8)
+                        }
                     }
                     .padding()
                 }

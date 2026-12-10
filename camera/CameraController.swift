@@ -319,6 +319,18 @@ public final class CameraController: NSObject {
         sessionQueue.async { self.settleAndLock() }
     }
 
+    /// Back in the foreground: if the camera should run but stopped (and is not interrupted), start it again.
+    public func resumeIfNeeded() {
+        sessionQueue.async {
+            guard self.wantsRunning, !self.session.isRunning, !self.session.isInterrupted else { return }
+            self.session.startRunning()
+            if self.session.isRunning {
+                if self.settings.lockAfterSettling { self.settleAndLock() }
+                self.post(.running)
+            }
+        }
+    }
+
     // MARK: - Interruptions, errors, heat
 
     private func observe(_ device: AVCaptureDevice) {

@@ -35,6 +35,7 @@ public struct RootView: View {
                     SetupScreen(vm: vm, showGuide: $showGuide, showSettings: $showSettings) {
                         // screen and rotation first (instant), camera shutdown afterwards in the background
                         cameraSetup = false
+                        vm.trial = false
                         AppOrientation.lock(.portrait)
                         DispatchQueue.main.async { vm.leaveCameraSetup() }
                     }
@@ -136,6 +137,21 @@ struct HomeScreen: View {
 
                     SetupGuideBanner(settings: vm.settings) { showGuide = true }
 
+                    ForEach(vm.unfinishedGames) { game in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("נמצא משחק שלא הסתיים", systemImage: "exclamationmark.arrow.circlepath").font(.headline)
+                            Text("האפליקציה נסגרה באמצע משחק (\(game.moments) רגעים צולמו). אפשר לבחור מהם את התמונות הטובות. קליפים לא ניתן לשחזר.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            HStack {
+                                Button("שחזר את התמונות") { vm.recoverUnfinished(game) }.buttonStyle(.borderedProminent).tint(.orange)
+                                Button("מחק", role: .destructive) { vm.discardUnfinished(game) }.buttonStyle(.bordered)
+                            }
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                    }
+
                     Button { showPastGames = true } label: {
                         HStack {
                             Label("משחקים קודמים", systemImage: "clock.arrow.circlepath").font(.headline)
@@ -163,8 +179,18 @@ struct HomeScreen: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.orange)
                     .controlSize(.large)
-                    Label("בשלב הבא סובבו את הטלפון לרוחב", systemImage: "rotate.right")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    HStack {
+                        Label("בשלב הבא סובבו את הטלפון לרוחב", systemImage: "rotate.right")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            vm.trial = true
+                            continueToCamera()
+                        } label: {
+                            Label("בדיקה של 2 דק׳", systemImage: "stopwatch").font(.footnote.weight(.semibold))
+                        }
+                        .accessibilityHint("צילום קצר שמסתיים לבד, כדי לבדוק שהכול עובד")
+                    }
                 }
                 .padding()
                 .background(.bar)
@@ -310,10 +336,15 @@ struct SetupScreen: View {
 
     private var startBar: some View {
         HStack {
-            Text("לחיצה על שחקן בוחרת את צבע החולצה").font(.footnote).foregroundStyle(.white.opacity(0.8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("לחיצה על שחקן בוחרת את צבע החולצה").font(.footnote).foregroundStyle(.white.opacity(0.8))
+                Label("לפני ההתחלה: מצב טיסה או 'נא לא להפריע', כדי ששיחה לא תעצור את המצלמה", systemImage: "airplane")
+                    .font(.caption).foregroundStyle(.yellow)
+            }
             Spacer()
             Button { vm.startGame() } label: {
-                Label("התחל צילום", systemImage: "record.circle").font(.title3.bold()).padding(.horizontal, 8)
+                Label(vm.trial ? "התחל בדיקה (2 דק׳)" : "התחל צילום", systemImage: vm.trial ? "stopwatch" : "record.circle")
+                    .font(.title3.bold()).padding(.horizontal, 8)
             }
             .buttonStyle(.borderedProminent)
             .tint(.orange)

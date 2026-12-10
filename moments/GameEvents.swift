@@ -163,6 +163,13 @@ public struct ScoreTracker {
         public let side: TeamSide
         public let points: Int
         public let score: Int
+
+        public init(time: TimeInterval, side: TeamSide, points: Int, score: Int) {
+            self.time = time
+            self.side = side
+            self.points = points
+            self.score = score
+        }
     }
 
     struct Side {
@@ -313,6 +320,13 @@ public enum BasketLinker {
         public let points: Int?
         /// Index of the moment marked as this basket's shot.
         public var momentIndex: Int?
+
+        public init(time: TimeInterval, side: TeamSide, points: Int?, momentIndex: Int? = nil) {
+            self.time = time
+            self.side = side
+            self.points = points
+            self.momentIndex = momentIndex
+        }
     }
 
     public static let basketTag = "basket"

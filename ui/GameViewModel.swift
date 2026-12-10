@@ -108,6 +108,14 @@ public final class GameViewModel: ObservableObject {
     private var advisor = FramingAdvisor()
     private var lastPreviewFrame: (ImageFrame, [PersonObservation])?
     private var ticker: AnyCancellable?
+    private let diagnostics = DiagnosticsRecorder()
+    private var activeObserver: NSObjectProtocol?
+    /// "Test for 2 minutes": the game ends by itself and is titled as a test.
+    @Published public var trial = false
+    public static let trialSeconds: TimeInterval = 120
+    private var runningTrial = false
+    /// Games that never finished (app closed, battery died): offered for recovery on the home screen.
+    @Published public private(set) var unfinishedGames: [UnfinishedGame] = []
     private var lastInteraction = Date()
     private var lastSavedWall: Date?
     private var gameOrientation: CaptureOrientation = .landscapeRight
@@ -281,12 +289,21 @@ public final class GameViewModel: ObservableObject {
         stopPreview { [weak self] in self?.launch(session) }
     }
 
+    /// The settings of the game about to start (a test: fewer photos, titled "בדיקה").
+    private var gameSettings: MomentSettings {
+        guard trial else { return settings }
+        var s = settings
+        s.gameTitle = "בדיקה"
+        s.photoCount = min(s.photoCount, 10)
+        return s
+    }
+
     private func makeSession() -> AutoCaptureSession? {
         do {
             let session: AutoCaptureSession
             switch mode {
             case .players:
-                session = try AutoCaptureSession(game: settings, orientation: gameOrientation)
+                session = try AutoCaptureSession(game: gameSettings, orientation: gameOrientation)
             case .hoop:
                 let config = try store.triggerConfig()
                 let engine = try TriggerEngine.makeForDevice(config: config)
@@ -320,6 +337,9 @@ public final class GameViewModel: ObservableObject {
             case .success:
                 self.telemetrySink.restartClock()
                 self.gameStartedAt = Date()
+                self.runningTrial = self.trial
+                self.diagnostics.begin(at: ProcessInfo.processInfo.systemUptime)
+                self.watchForeground()
                 self.flow.send(.started)
                 self.lastInteraction = Date()
                 UIApplication.shared.isIdleTimerDisabled = true  // the screen must not lock mid-game
@@ -364,8 +384,16 @@ public final class GameViewModel: ObservableObject {
                 if !AppError(err).stopsCapture { banner = AppError(err) }
             case let .interrupted(reason):
                 banner = AppError(.sessionInterrupted(reason))
-            case .interruptionEnded:
-                banner = nil
+                diagnostics.interrupted(reason, at: ProcessInfo.processInfo.systemUptime)
+            case .interruptionEnded, .running:
+                if banner?.title == AppError(.sessionInterrupted("")).title {
+                    banner = AppError(title: "הצילום חזר", message: "המצלמה ממשיכה לצלם. מה שצולם קודם נשמר.",
+                                      recovery: .none, stopsCapture: false)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                        if self?.banner?.title == "הצילום חזר" { self?.banner = nil }
+                    }
+                }
+                diagnostics.resumed(at: ProcessInfo.processInfo.systemUptime)
             default: break
             }
         case let .recording(state):
@@ -389,6 +417,11 @@ public final class GameViewModel: ObservableObject {
         telemetrySink.update(usableStorageBytes: session.usableStorageBytes)
         let snap = telemetrySink.snapshot()
         telemetry = snap
+        diagnostics.observe(snap, load: load, at: ProcessInfo.processInfo.systemUptime)
+        if runningTrial, let started = gameStartedAt, Date().timeIntervalSince(started) >= Self.trialSeconds {
+            finishGame()
+            return
+        }
         let decision = loadController.evaluate(snap, now: ProcessInfo.processInfo.systemUptime)
         if decision != load {
             session.applyLoad(analysisFPS: decision.analysisFPS, analysisMaxSide: decision.analysisMaxSide,
@@ -423,6 +456,11 @@ public final class GameViewModel: ObservableObject {
     public func finishGame() {
         guard let session, flow.send(.finish) else { return }
         ticker = nil
+        stopWatchingForeground()
+        let finalSnapshot = telemetrySink.snapshot()
+        let events = session.gameEvents
+        let wasTrial = runningTrial
+        runningTrial = false
         UIApplication.shared.isIdleTimerDisabled = false
         if mode == .hoop {
             let saved = session.storage.savedMoments
@@ -443,7 +481,9 @@ public final class GameViewModel: ObservableObject {
             switch result {
             case let .success(r):
                 self.result = r
-                self.resultTitle = self.settings.gameTitle
+                self.resultTitle = wasTrial ? "בדיקה" : self.settings.gameTitle
+                self.trial = false
+                self.writeDiagnostics(r, snapshot: finalSnapshot, events: events, trial: wasTrial)
                 self.albums = PlayerAlbum.make(moments: r.kept, photosKept: !r.photos.isEmpty, clips: r.clips,
                                                roster: self.settings.roster)
                 self.flow.send(.finished(photos: r.photos.count, clips: r.clips.count))
@@ -456,6 +496,8 @@ public final class GameViewModel: ObservableObject {
 
     private func abortGame() {
         ticker = nil
+        stopWatchingForeground()
+        runningTrial = false
         UIApplication.shared.isIdleTimerDisabled = false
         session?.stop { [weak self] in self?.attachPreview(nil) }
         session = nil
@@ -504,13 +546,73 @@ public final class GameViewModel: ObservableObject {
         ParentMessage.make(album: album, highlight: highlights[album.player.number]?.lastPathComponent, gameTitle: resultTitle)
     }
 
+    // MARK: - Diagnostics, foreground, recovery
+
+    /// Writes diagnostics.json into the game folder (no photos, names or phone numbers).
+    private func writeDiagnostics(_ r: GameResult, snapshot: SessionTelemetry.Snapshot, events: GameEvents?, trial: Bool) {
+        var machine = utsname()
+        uname(&machine)
+        let model = withUnsafeBytes(of: &machine.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let d = diagnostics.build(settings: settings, final: snapshot, kept: r.kept, clips: r.clips.count, problems: r.problems.count,
+                                  events: events, baskets: r.baskets, trial: trial, app: version, device: model,
+                                  system: "iOS \(UIDevice.current.systemVersion)")
+        let url = r.directory.appendingPathComponent(GameDiagnostics.fileName)
+        try? d.jsonData().write(to: url)
+    }
+
+    /// The diagnostics file of the game in the results, if there is one.
+    public var diagnosticsURL: URL? {
+        guard let dir = result?.directory else { return nil }
+        let url = dir.appendingPathComponent(GameDiagnostics.fileName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// Back from a call / another app during the game: make sure the camera runs again.
+    private func watchForeground() {
+        stopWatchingForeground()
+        activeObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil,
+                                                                queue: .main) { [weak self] _ in
+            self?.session?.camera.resumeIfNeeded()
+            self?.lastInteraction = Date()
+        }
+    }
+
+    private func stopWatchingForeground() {
+        if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
+        activeObserver = nil
+    }
+
+    /// Chooses the best photos of a game that never finished; it then appears in the previous games.
+    public func recoverUnfinished(_ game: UnfinishedGame) {
+        unfinishedGames.removeAll { $0 == game }
+        let s = settings
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            _ = try? GameArchive.recover(game.directory, settings: s)
+            DispatchQueue.main.async { self?.refreshPastGames() }
+        }
+    }
+
+    public func discardUnfinished(_ game: UnfinishedGame) {
+        try? FileManager.default.removeItem(at: game.directory)
+        unfinishedGames.removeAll { $0 == game }
+    }
+
     // MARK: - Previous games
 
     /// Reads the finished games from storage (off the main thread).
     public func refreshPastGames() {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let games = (try? StorageService.defaultRoot()).map(GameArchive.list) ?? []
-            DispatchQueue.main.async { self?.pastGames = games }
+            let root = try? StorageService.defaultRoot()
+            let games = root.map(GameArchive.list) ?? []
+            let unfinished = root.map { GameArchive.unfinished(root: $0) } ?? []
+            DispatchQueue.main.async {
+                self?.pastGames = games
+                // only while no game runs (the running game is "unfinished" too)
+                if self?.session == nil {
+                    self?.unfinishedGames = unfinished.map { UnfinishedGame(directory: $0.directory, moments: $0.moments) }
+                }
+            }
         }
     }
 
@@ -566,5 +668,11 @@ final class LockedBox<T> {
         get { lock.lock(); defer { lock.unlock() }; return stored }
         set { lock.lock(); stored = newValue; lock.unlock() }
     }
+}
+/// A game folder that never reached "finish game".
+public struct UnfinishedGame: Identifiable, Equatable {
+    public let directory: URL
+    public let moments: Int
+    public var id: String { directory.lastPathComponent }
 }
 #endif
