@@ -1,9 +1,11 @@
 #if canImport(SwiftUI) && os(iOS)
+import AppState
 import SwiftUI
 import UIKit
 
-/// Opening animation, "the shot" (~2.5 s): a ball arcs into the hoop, drops through a swaying net, a
-/// camera click (flash + viewfinder corners) catches the moment, then the name appears.
+/// Opening animation, "the shot" (~2.8 s): a ball arcs into the hoop with its shadow on the floor, swishes
+/// through a swaying net (a light tap on the phone), a camera click catches the moment, the ball bounces
+/// away on the floor, and the name springs in with a shine.
 /// Tap to skip; with Reduce Motion a calm static logo is shown instead.
 public struct SplashView: View {
     let onFinish: () -> Void
@@ -11,7 +13,7 @@ public struct SplashView: View {
     @State private var start = Date()
     @State private var finished = false
 
-    static let duration: TimeInterval = 2.6
+    static let duration: TimeInterval = 2.8
     static let orange = Color(red: 0.96, green: 0.45, blue: 0.13)
 
     public init(onFinish: @escaping () -> Void) {
@@ -39,7 +41,15 @@ public struct SplashView: View {
         .onTapGesture { finish() }
         .onAppear {
             start = Date()
-            if reduceMotion { DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { finish() } }
+            if reduceMotion {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { finish() }
+            } else {
+                // feel the swish and the shutter
+                let swish = UIImpactFeedbackGenerator(style: .soft), shutter = UIImpactFeedbackGenerator(style: .rigid)
+                swish.prepare(); shutter.prepare()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) { if !finished { swish.impactOccurred(intensity: 0.7) } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.22) { if !finished { shutter.impactOccurred(intensity: 0.5) } }
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("רגעים")
@@ -55,15 +65,27 @@ public struct SplashView: View {
     // MARK: - Title
 
     private func title(t: TimeInterval) -> some View {
-        let p = Self.ease(Self.progress(t, from: 1.35, to: 1.85))
-        let sub = Self.ease(Self.progress(t, from: 1.6, to: 2.1))
+        let p = SplashMotion.spring(Self.progress(t, from: 1.3, to: 2.0))
+        let fade = Self.ease(Self.progress(t, from: 1.3, to: 1.6))
+        let sub = Self.ease(Self.progress(t, from: 1.65, to: 2.15))
+        let shine = Self.progress(t, from: 1.85, to: 2.45)
         return VStack(spacing: 8) {
             Spacer()
             Text("רגעים")
                 .font(.system(size: 54, weight: .heavy, design: .rounded))
                 .foregroundStyle(LinearGradient(colors: [Self.orange, .yellow], startPoint: .leading, endPoint: .trailing))
-                .scaleEffect(0.8 + 0.2 * p)
-                .opacity(p)
+                .overlay {
+                    // a light sweeps across the name once
+                    GeometryReader { g in
+                        LinearGradient(colors: [.clear, .white.opacity(0.75), .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: g.size.width * 0.35)
+                            .offset(x: -g.size.width * 0.35 + g.size.width * 1.35 * shine)
+                            .opacity(shine > 0 && shine < 1 ? 1 : 0)
+                    }
+                    .mask(Text("רגעים").font(.system(size: 54, weight: .heavy, design: .rounded)))
+                }
+                .scaleEffect(0.82 + 0.18 * p)
+                .opacity(fade)
             Text("הרגעים הגדולים של המשחק, אוטומטית")
                 .font(.headline)
                 .foregroundStyle(.white.opacity(0.75))
@@ -84,10 +106,23 @@ public struct SplashView: View {
     // MARK: - Drawing
 
     static func progress(_ t: TimeInterval, from a: TimeInterval, to b: TimeInterval) -> Double {
-        min(max((t - a) / (b - a), 0), 1)
+        SplashMotion.progress(t, from: a, to: b)
     }
 
-    static func ease(_ x: Double) -> Double { 1 - pow(1 - x, 3) }
+    static func ease(_ x: Double) -> Double { SplashMotion.ease(x) }
+
+    /// Through the net (0.95…1.15 s), then falls to the floor and bounces away. Returns centre and squash.
+    static func ballAfter(_ t: TimeInterval, rim: CGPoint, netBottom: CGFloat, floor: CGFloat, r: CGFloat) -> (CGPoint, CGFloat) {
+        if t <= 1.15 {
+            let d = CGFloat(progress(t, from: 0.95, to: 1.15))
+            return (CGPoint(x: rim.x, y: rim.y + (netBottom - rim.y) * d * d), 1)
+        }
+        let fall = SplashMotion.Fall(height: Double(floor - r - netBottom))
+        let dt = t - 1.15
+        let (above, squash) = fall.state(at: dt)
+        let roll = CGFloat(min(dt, fall.settleTime + 0.6)) * r * 2.2  // drifts away from the hoop
+        return (CGPoint(x: rim.x + roll, y: floor - r - CGFloat(above)), CGFloat(squash))
+    }
 
     /// Ball centre at time t: arc into the rim (0…0.95 s), then down through the net.
     static func ball(at t: TimeInterval, start s: CGPoint, control c: CGPoint, rim: CGPoint, drop: CGFloat) -> CGPoint {
@@ -141,8 +176,13 @@ public struct SplashView: View {
             net.addLine(to: CGPoint(x: rim.x + w / 2 + CGFloat(sway) * r * 0.3 * f, y: rim.y + netH * f))
         }
 
-        func drawBall(at p: CGPoint, alpha: Double, spin: Double) {
-            let rect = CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)
+        let floorY = size.height * 0.86
+        let netBottom = rim.y + rimW * 0.95
+
+        func drawBall(at p: CGPoint, alpha: Double, spin: Double, squash: CGFloat = 1) {
+            // squashed on the floor: wider and lower, bottom stays on the floor
+            let w = r * (2 - squash), h = r * squash
+            let rect = CGRect(x: p.x - w, y: p.y + r - 2 * h, width: 2 * w, height: 2 * h)
             context.fill(Path(ellipseIn: rect), with: .radialGradient(
                 Gradient(colors: [Color(red: 1, green: 0.62, blue: 0.3).opacity(alpha), orange.opacity(alpha),
                                   Color(red: 0.62, green: 0.25, blue: 0.06).opacity(alpha)]),
@@ -162,9 +202,18 @@ public struct SplashView: View {
             c.stroke(seams, with: .color(.black.opacity(0.55 * alpha)), lineWidth: max(1, r * 0.07))
         }
 
-        let p = ball(at: t, start: start, control: control, rim: rim, drop: drop)
-        let ballAlpha = fadeOut * (1 - progress(t, from: 1.2, to: 1.45))
         let through = t > 0.95
+        var p = ball(at: t, start: start, control: control, rim: rim, drop: drop)
+        var squash: CGFloat = 1
+        if through { (p, squash) = ballAfter(t, rim: rim, netBottom: netBottom, floor: floorY, r: r) }
+        let ballAlpha = fadeOut
+
+        // soft shadow on the floor: darker and tighter as the ball comes down
+        let height = max(0, floorY - (p.y + r))
+        let closeness = Double(max(0, 1 - height / (size.height * 0.7)))
+        let sw = r * (1.0 + 0.8 * CGFloat(1 - closeness))
+        context.fill(Path(ellipseIn: CGRect(x: p.x - sw, y: floorY - r * 0.18, width: 2 * sw, height: r * 0.36)),
+                     with: .color(.black.opacity((0.15 + 0.4 * closeness) * fadeOut)))
 
         // light trail
         if t < 1.0 {
@@ -178,10 +227,11 @@ public struct SplashView: View {
             }
         }
         let spin = t * 7
-        if through { drawBall(at: p, alpha: ballAlpha, spin: spin) }   // ball behind the net once inside
+        if through { drawBall(at: p, alpha: ballAlpha, spin: spin, squash: squash) }   // behind the net once inside
         context.stroke(net, with: .color(.white.opacity(0.75 * fadeOut)), lineWidth: 1.2)
         // rim (front)
-        context.stroke(Path(ellipseIn: CGRect(x: rim.x - rimW / 2, y: rim.y - rimW * 0.12, width: rimW, height: rimW * 0.24)),
+        let shake = t > 0.95 ? CGFloat(sin((t - 0.95) * 40) * exp(-(t - 0.95) * 9)) * r * 0.12 : 0
+        context.stroke(Path(ellipseIn: CGRect(x: rim.x - rimW / 2, y: rim.y - rimW * 0.12 + shake, width: rimW, height: rimW * 0.24)),
                        with: .color(orange.opacity(fadeOut)), lineWidth: 3.5)
         if !through { drawBall(at: p, alpha: ballAlpha, spin: spin) }
 
