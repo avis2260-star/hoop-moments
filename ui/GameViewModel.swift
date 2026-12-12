@@ -735,6 +735,27 @@ public final class GameViewModel: ObservableObject {
         return files
     }
 
+    /// All the diagnostics in one small zip (the board crops are many small files; mail refuses that many).
+    /// iOS zips a folder for free when it is read "for uploading".
+    public func diagnosticsZip() -> URL? {
+        let files = diagnosticsFiles
+        guard !files.isEmpty, let dir = result?.directory else { return nil }
+        let fm = FileManager.default
+        let staging = fm.temporaryDirectory.appendingPathComponent("אבחון-\(dir.lastPathComponent)", isDirectory: true)
+        try? fm.removeItem(at: staging)
+        guard (try? fm.createDirectory(at: staging, withIntermediateDirectories: true)) != nil else { return nil }
+        for f in files { try? fm.copyItem(at: f, to: staging.appendingPathComponent(f.lastPathComponent)) }
+        let out = fm.temporaryDirectory.appendingPathComponent("אבחון-\(dir.lastPathComponent).zip")
+        try? fm.removeItem(at: out)
+        var made: URL?
+        var error: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: staging, options: .forUploading, error: &error) { zip in
+            if (try? fm.copyItem(at: zip, to: out)) != nil { made = out }
+        }
+        try? fm.removeItem(at: staging)
+        return made
+    }
+
     /// Back from a call / another app during the game: make sure the camera runs again.
     private func watchForeground() {
         stopWatchingForeground()

@@ -15,6 +15,7 @@ public struct ResultsScreen: View {
     var onClose: (() -> Void)?
     @State private var saveMessage: String?
     @State private var saving = false
+    @State private var diagnosticsZip: URL?
 
     public init(vm: GameViewModel, onClose: (() -> Void)? = nil) {
         self.vm = vm
@@ -49,10 +50,18 @@ public struct ResultsScreen: View {
                         }
                         if vm.diagnosticsURL != nil {
                             VStack(alignment: .leading, spacing: 4) {
-                                ShareLink(items: vm.diagnosticsFiles) {
-                                    Label("שלח קובץ אבחון", systemImage: "stethoscope")
+                                if let zip = diagnosticsZip {
+                                    ShareLink(item: zip) {
+                                        Label("שלח קובץ אבחון", systemImage: "stethoscope")
+                                    }
+                                } else {
+                                    Button {
+                                        diagnosticsZip = vm.diagnosticsZip()
+                                    } label: {
+                                        Label("הכן קובץ אבחון", systemImage: "stethoscope")
+                                    }
                                 }
-                                Text("קבצים קטנים על המשחק: כמה רגעים נקלטו, חום וסוללה, זיהוי סלים וניקוד, ותמונות קטנות של לוח התוצאות בלבד. בלי תמונות של אנשים, בלי שמות ובלי טלפונים. עוזר לכוון את הזיהוי.")
+                                Text("קובץ ZIP אחד וקטן, שמתאים למייל: כמה רגעים נקלטו, חום וסוללה, זיהוי סלים וניקוד, ותמונות קטנות של לוח התוצאות בלבד. בלי תמונות של אנשים, בלי שמות ובלי טלפונים. עוזר לכוון את הזיהוי.")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             .padding(.top, 8)
