@@ -60,13 +60,22 @@ public final class SessionTelemetry: TimingSink {
             return photosSaved > 0 ? Double(runs) / Double(photosSaved) : nil
         }
 
-        /// Sum of the mean stage times = analysis cost of one frame.
+        /// Stages that do not run on every frame (the scoreboard is read once a second, in the background):
+        /// they must not count towards the per-frame budget, or the load controller throttles the game for
+        /// nothing (the first real game ran at 2.5 fps on a cool phone because of this).
+        public static let occasionalStages: Set<String> = ["score_ocr_ms"]
+
+        private var perFrameStages: [StageStats] {
+            stages.filter { $0.key.hasSuffix("_ms") && !Self.occasionalStages.contains($0.key) }.map(\.value)
+        }
+
+        /// Sum of the mean per-frame stage times = analysis cost of one frame.
         public var analysisMillisecondsPerFrame: Double {
-            stages.filter { $0.key.hasSuffix("_ms") }.values.map(\.mean).reduce(0, +)
+            perFrameStages.map(\.mean).reduce(0, +)
         }
 
         public var analysisMillisecondsP95: Double {
-            stages.filter { $0.key.hasSuffix("_ms") }.values.map(\.p95).reduce(0, +)
+            perFrameStages.map(\.p95).reduce(0, +)
         }
     }
 

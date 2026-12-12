@@ -174,6 +174,7 @@ final class GameEventMonitorTests: XCTestCase {
         let inner = Inner()
         let reader = Reader()
         let monitor = GameEventMonitor(inner: inner, settings: s, scoreReader: reader)
+        monitor.readsInBackground = false
         let tiny = ImageFrame(width: 4, height: 4, color: BGRColor(b: 0, g: 0, r: 0))
         for i in 0..<40 {  // 10 fps for 4 s; ours goes 10 → 12 at 1.5 s, theirs stays 8
             let ours: UInt8 = i < 15 ? 10 : 12

@@ -266,6 +266,10 @@ public final class GameEventMonitor: MomentSource, TimingReporting, DetectorCade
     /// A sample every this many seconds (plus one at every score change), at most `maxSamples`.
     public var sampleInterval: TimeInterval = 30
     public var maxSamples = 40
+    /// Read the board on a background queue (never holds up the frame); tests read inline.
+    public var readsInBackground = true
+    private let ocrQueue = DispatchQueue(label: "game.scoreboard", qos: .utility)
+    private var ocrBusy = false
     public weak var timing: TimingSink? {
         didSet { (inner as? TimingReporting)?.timing = timing }
     }
@@ -321,35 +325,42 @@ public final class GameEventMonitor: MomentSource, TimingReporting, DetectorCade
             recent[side] = list
         }
         if lastScoreRead.map({ t - $0 >= scoreInterval || t < $0 }) ?? true {
+            lock.lock()
+            let busy = ocrBusy
+            if !busy { ocrBusy = true }
+            lock.unlock()
+            guard !busy else { return candidate }  // the last reading is still running: skip this second
             lastScoreRead = t
-            var sampleNow = lastSample.map { t - $0 >= sampleInterval || t < $0 } ?? true
-            let ((o, th, merged), ms) = measureMilliseconds { () -> (Int?, Int?, [TeamSide: ImageFrame]) in
-                var merged: [TeamSide: ImageFrame] = [:]
-                func read(_ side: TeamSide) -> Int? {
-                    guard let list = recent[side], !list.isEmpty else { return nil }
-                    let short = ImageFrame.maxStack(Array(list.suffix(stackShort)))
-                    let long = ImageFrame.maxStack(list)
-                    merged[side] = long
-                    return Self.vote(short.flatMap(reader.readScore), long.flatMap(reader.readScore))
-                }
-                return (read(.ours), read(.theirs), merged)
-            }
-            timing?.record("score_ocr_ms", milliseconds: ms)
-            let changes = tracker.add(ours: o, theirs: th, at: t)
-            if !changes.isEmpty {
-                append { $0.scores += changes }
-                sampleNow = true
-            }
-            if sampleNow {
-                lastSample = t
-                lock.lock()
-                for (side, image) in merged where samples.count < maxSamples {
-                    samples.append(ScoreSample(time: t, side: side, image: image, reading: side == .ours ? o : th))
-                }
-                lock.unlock()
-            }
+            let crops = recent
+            let work: () -> Void = { [weak self] in self?.readScoreboard(crops, reader: reader, at: t) }
+            if readsInBackground { ocrQueue.async(execute: work) } else { work() }
         }
         return candidate
+    }
+
+    private func readScoreboard(_ crops: [TeamSide: [ImageFrame]], reader: ScoreReader, at t: TimeInterval) {
+        defer { lock.lock(); ocrBusy = false; lock.unlock() }
+        let ((o, th, merged), ms) = measureMilliseconds { () -> (Int?, Int?, [TeamSide: ImageFrame]) in
+            var merged: [TeamSide: ImageFrame] = [:]
+            func read(_ side: TeamSide) -> Int? {
+                guard let list = crops[side], !list.isEmpty else { return nil }
+                let short = ImageFrame.maxStack(Array(list.suffix(stackShort)))
+                let long = ImageFrame.maxStack(list)
+                merged[side] = long
+                return Self.vote(short.flatMap(reader.readScore), long.flatMap(reader.readScore))
+            }
+            return (read(.ours), read(.theirs), merged)
+        }
+        timing?.record("score_ocr_ms", milliseconds: ms)
+        lock.lock(); defer { lock.unlock() }
+        let changes = tracker.add(ours: o, theirs: th, at: t)
+        log.scores += changes
+        if !changes.isEmpty || lastSample.map({ t - $0 >= sampleInterval || t < $0 }) ?? true {
+            lastSample = t
+            for (side, image) in merged where samples.count < maxSamples {
+                samples.append(ScoreSample(time: t, side: side, image: image, reading: side == .ours ? o : th))
+            }
+        }
     }
 
     /// Two readings of the same moment (short and long merge): agree → that; one missing → the other;

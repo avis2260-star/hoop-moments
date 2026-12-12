@@ -167,3 +167,26 @@ final class LoadControllerTests: XCTestCase {
         XCTAssertEqual(Set(d.reasons), [.critical, .lowBattery, .ecoMode])
     }
 }
+
+/// The first real game (2026-12-12): reading the scoreboard (≈143 ms, once a second) was counted as a
+/// per-frame cost, so the load controller dropped to 2.5 fps for 82 minutes on a cool phone.
+final class ScoreboardDoesNotThrottleTests: XCTestCase {
+    func testScoreboardReadingIsNotAPerFrameCost() {
+        let t = SessionTelemetry(window: 120)
+        for i in 0..<100 {
+            t.record("pose_ms", milliseconds: 16)
+            t.record("net_ms", milliseconds: 3)
+            if i % 10 == 0 { t.record("score_ocr_ms", milliseconds: 150) }
+        }
+        let s = t.snapshot()
+        XCTAssertEqual(s.analysisMillisecondsP95, 19, accuracy: 1e-9)
+        XCTAssertEqual(s.analysisMillisecondsPerFrame, 19, accuracy: 1e-9)
+        XCTAssertNotNil(s.stages["score_ocr_ms"], "still reported in diagnostics")
+
+        let load = LoadController()
+        var decision = load.evaluate(s, now: 0)
+        for k in 1...30 { decision = load.evaluate(s, now: Double(k) * 2) }
+        XCTAssertEqual(load.processingLevel, .normal, "no throttling for a game-day phone that is cool")
+        XCTAssertEqual(decision.analysisFPS, 10)
+    }
+}
