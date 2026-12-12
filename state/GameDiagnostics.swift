@@ -1,6 +1,7 @@
 import Capture
 import Foundation
 import Moments
+import Trigger
 
 /// A small file about one game, to tune detection afterwards. No photos, no names, no phone numbers.
 public struct GameDiagnostics: Codable, Equatable {
@@ -72,6 +73,16 @@ public struct GameDiagnostics: Codable, Equatable {
             "scoreboard_marked": s.scoreboard == nil ? "no" : "yes",
         ]
         if s.output.wantsClips { d["clip_seconds"] = "\(s.clipBefore)+\(s.clipAfter)" }
+        // where things were marked (normalized 0…1), to check the marks against what the camera read
+        func f(_ v: Double) -> String { String(format: "%.3f", v) }
+        func box(_ b: BoundingBox) -> String { "x=\(f(b.x)) y=\(f(b.y)) w=\(f(b.width)) h=\(f(b.height))" }
+        if let h = s.hoop { d["hoop_at"] = "x=\(f(h.center.x)) y=\(f(h.center.y)) w=\(f(h.width))" }
+        if let h = s.hoop2 { d["hoop2_at"] = "x=\(f(h.center.x)) y=\(f(h.center.y)) w=\(f(h.width))" }
+        if let b = s.scoreboard {
+            d["score_ours_at"] = box(b.ours)
+            d["score_theirs_at"] = box(b.theirs)
+        }
+        if let c = s.court { d["court_at"] = c.corners.map { "(\(f($0.x)),\(f($0.y)))" }.joined(separator: " ") }
         return d
     }
 }
