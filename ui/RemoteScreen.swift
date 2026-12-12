@@ -114,6 +114,10 @@ struct RemoteScreen: View {
             }
             .buttonStyle(.bordered)
             .disabled(s.finishing)
+            Button { client.send(.swap) } label: {
+                Label("החלפת צד (מחצית)", systemImage: "arrow.left.arrow.right").frame(maxWidth: .infinity)
+            }
+            .disabled(s.finishing)
             Button(role: .destructive) { confirmFinish = true } label: {
                 Label("סיים משחק", systemImage: "stop.circle.fill").frame(maxWidth: .infinity)
             }

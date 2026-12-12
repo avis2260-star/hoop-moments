@@ -19,3 +19,9 @@ final class RemoteProtocolTests: XCTestCase {
         XCTAssertTrue(c.allSatisfy(\.isNumber))
     }
 }
+
+final class SwapCommandTests: XCTestCase {
+    func testSwapTravelsOverBothRemotes() throws {
+        XCTAssertEqual(try RemoteMessage.decode(RemoteMessage.swap.encoded()), .swap)
+    }
+}

@@ -198,6 +198,9 @@ public final class AutoCaptureSession {
     /// Net / scoreboard events so far (game mode with a hoop or scoreboard marked).
     public var gameEvents: GameEvents? { (source as? GameEventMonitor)?.events }
 
+    /// "Change ends" at half-time (two hoops marked). Thread-safe.
+    public func requestSideSwap() { (source as? GameEventMonitor)?.requestSideSwap() }
+
     /// Free bytes for photos (after the reserve), or nil before the session started.
     public var usableStorageBytes: Int64? { storage.session == nil ? nil : storage.usableBytes() }
 
@@ -302,7 +305,11 @@ extension AutoCaptureSession {
                     try? sample.image.pnm.write(to: folder.appendingPathComponent(sample.fileName(gameStart: start)))
                 }
             }
-            let (moments, baskets) = BasketLinker.annotate(saved, baskets: BasketLinker.baskets(from: events), hoop: settings.hoop)
+            let (moments, baskets) = BasketLinker.annotate(
+                saved,
+                baskets: BasketLinker.baskets(from: events, twoHoops: settings.hoop != nil && settings.hoop2 != nil,
+                                              halfTime: recorder.flatMap { r in r.startTime.flatMap { s in r.duration.map { s + $0 / 2 } } }),
+                hoop: settings.hoop, secondHoop: settings.hoop2)
             if !events.nets.isEmpty || !events.scores.isEmpty {
                 struct Report: Codable { let events: GameEvents; let baskets: [BasketLinker.Basket] }
                 let encoder = JSONEncoder()

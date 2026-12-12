@@ -27,6 +27,7 @@ public struct HoopMark: Equatable, Codable, Sendable {
     }
 
     static let roiName = "hoop"
+    static let secondROIName = "hoop2"
 }
 
 /// The scoreboard: one box around our team's score, one around the opponent's (normalized).
@@ -58,9 +59,10 @@ extension MomentSettings {
     /// Extra analysis regions the camera crops at higher resolution each analysed frame.
     public func eventROIs(aspect: Double = 16.0 / 9.0) -> [ROI] {
         var rois: [ROI] = []
-        if let hoop, hoop.isValid {
-            let r = hoop.region(aspect: aspect)
-            if let roi = try? ROI(name: HoopMark.roiName, x: r.x, y: r.y, width: r.width, height: r.height) { rois.append(roi) }
+        for (name, mark) in [(HoopMark.roiName, hoop), (HoopMark.secondROIName, hoop2)] {
+            guard let mark, mark.isValid else { continue }
+            let r = mark.region(aspect: aspect)
+            if let roi = try? ROI(name: name, x: r.x, y: r.y, width: r.width, height: r.height) { rois.append(roi) }
         }
         if let s = scoreboard, s.isValid {
             for (name, b) in [(ScoreboardMark.oursROI, s.ours), (ScoreboardMark.theirsROI, s.theirs)] {
@@ -240,10 +242,31 @@ public protocol ScoreReader: AnyObject {
 
 /// Everything noticed during the game besides the moments themselves.
 public struct GameEvents: Equatable, Codable, Sendable {
-    /// Media times of "ball through the net".
+    /// Media times of "ball through the net" (the hoop we attack at the start).
     public var nets: [TimeInterval] = []
+    /// … through the other hoop, when it is marked.
+    public var nets2: [TimeInterval] = []
     public var scores: [ScoreTracker.Change] = []
+    /// "Change ends" pressed during the game (media times).
+    public var sideSwaps: [TimeInterval] = []
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case nets, nets2, scores, sideSwaps }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        nets = try c.decodeIfPresent([TimeInterval].self, forKey: .nets) ?? []
+        nets2 = try c.decodeIfPresent([TimeInterval].self, forKey: .nets2) ?? []
+        scores = try c.decodeIfPresent([ScoreTracker.Change].self, forKey: .scores) ?? []
+        sideSwaps = try c.decodeIfPresent([TimeInterval].self, forKey: .sideSwaps) ?? []
+    }
+
+    /// Which hoop we attack at `time`: 0 = `hoop`, 1 = `hoop2`. Pressed swaps win; with none, the ends
+    /// change once, at the middle of the game (`halfTime`).
+    public func attackedHoop(at time: TimeInterval, halfTime: TimeInterval?) -> Int {
+        let swaps = sideSwaps.isEmpty ? (halfTime.map { [$0] } ?? []) : sideSwaps
+        return swaps.filter { $0 <= time }.count % 2
+    }
 }
 
 /// Wraps the moment engine: every analysed frame also goes to the net detector (hoop crop) and, once a
@@ -275,6 +298,8 @@ public final class GameEventMonitor: MomentSource, TimingReporting, DetectorCade
     }
     private let scoreReader: ScoreReader?
     private var net: NetMotionDetector?
+    private var net2: NetMotionDetector?
+    private var pendingSwaps = 0
     private var tracker = ScoreTracker()
     private var lastScoreRead: TimeInterval?
     private var lastSample: TimeInterval?
@@ -288,6 +313,12 @@ public final class GameEventMonitor: MomentSource, TimingReporting, DetectorCade
         self.settings = settings
         self.scoreReader = scoreReader
         net = settings.hoop.flatMap { $0.isValid ? NetMotionDetector(hoop: $0) : nil }
+        net2 = settings.hoop2.flatMap { $0.isValid ? NetMotionDetector(hoop: $0) : nil }
+    }
+
+    /// "Change ends" (button / remote); recorded at the next analysed frame. Thread-safe.
+    public func requestSideSwap() {
+        lock.lock(); pendingSwaps += 1; lock.unlock()
     }
 
     public func setDetectorEveryNFrames(_ n: Int?) {
@@ -314,6 +345,15 @@ public final class GameEventMonitor: MomentSource, TimingReporting, DetectorCade
             timing?.record("net_ms", milliseconds: ms)
             if let e = event { append { $0.nets.append(e) } }
         }
+        if var detector = net2, let crop = frame.regions[HoopMark.secondROIName] {
+            let (event, ms) = measureMilliseconds { detector.process(crop, aspect: aspect, at: t) }
+            net2 = detector
+            timing?.record("net2_ms", milliseconds: ms)
+            if let e = event { append { $0.nets2.append(e) } }
+        }
+        lock.lock()
+        if pendingSwaps > 0 { log.sideSwaps.append(t); pendingSwaps = 0 }
+        lock.unlock()
         guard let reader = scoreReader, settings.scoreboard != nil else { return candidate }
         // every frame: remember the board crops (cheap), to merge LED flicker away
         for (side, roi) in [(TeamSide.ours, ScoreboardMark.oursROI), (.theirs, ScoreboardMark.theirsROI)] {
@@ -421,14 +461,22 @@ public enum BasketLinker {
     /// The scoreboard operator updates a little after the ball goes in.
     public static var scoreboardDelay: TimeInterval = 2.0
 
-    public static func baskets(from events: GameEvents) -> [Basket] {
+    /// - halfTime: media time of the middle of the game; with two hoops and no "change ends" pressed, the
+    ///   teams are assumed to change ends there.
+    public static func baskets(from events: GameEvents, twoHoops: Bool = false, halfTime: TimeInterval? = nil) -> [Basket] {
         guard !events.scores.isEmpty else {
-            return events.nets.map { Basket(time: $0, side: .unknown, points: nil) }
+            guard twoHoops else { return events.nets.map { Basket(time: $0, side: .unknown, points: nil) } }
+            // no scoreboard: the hoop tells who scored
+            let all = events.nets.map { ($0, 0) } + events.nets2.map { ($0, 1) }
+            return all.sorted { $0.0 < $1.0 }.map { time, hoop in
+                Basket(time: time, side: events.attackedHoop(at: time, halfTime: halfTime) == hoop ? .ours : .theirs, points: nil)
+            }
         }
+        let nets = (events.nets + events.nets2).sorted()
         var usedNets = Set<Int>()
         return events.scores.map { change in
             // the net event shortly before the score changed gives the exact time
-            let net = events.nets.enumerated()
+            let net = nets.enumerated()
                 .filter { !usedNets.contains($0.offset) && $0.element <= change.time && change.time - $0.element <= 8 }
                 .max { $0.element < $1.element }
             if let net { usedNets.insert(net.offset) }
@@ -439,9 +487,11 @@ public enum BasketLinker {
     /// - Parameters:
     ///   - hoop: when marked, moments of players near the basket get a small boost.
     /// - Returns: the moments (score/tags updated) and the baskets with the moment they were linked to.
-    public static func annotate(_ moments: [SavedMoment], baskets: [Basket], hoop: HoopMark?) -> ([SavedMoment], [Basket]) {
+    public static func annotate(_ moments: [SavedMoment], baskets: [Basket], hoop: HoopMark?,
+                                secondHoop: HoopMark? = nil) -> ([SavedMoment], [Basket]) {
+        let hoops = [hoop, secondHoop].compactMap { $0 }
         var out = moments.map { m -> SavedMoment in
-            guard let hoop, let r = m.region, abs(r.centerX - hoop.center.x) <= 3 * hoop.width else { return m }
+            guard let r = m.region, hoops.contains(where: { abs(r.centerX - $0.center.x) <= 3 * $0.width }) else { return m }
             return m.with(score: m.score * 1.15, addingTag: nearHoopTag)
         }
         var linked = baskets

@@ -609,6 +609,17 @@ public final class GameViewModel: ObservableObject {
         lastInteraction = Date()
     }
 
+    /// Half-time: the teams changed ends (only with two hoops marked).
+    @Published public private(set) var sideSwaps = 0
+
+    public func swapSides() {
+        guard case .running = flow.phase, settings.hoop2 != nil, let session else { return }
+        session.requestSideSwap()
+        sideSwaps += 1
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        lastInteraction = Date()
+    }
+
     /// Time-out / half-time: stop looking for moments (the recording goes on), then continue.
     public func setPaused(_ paused: Bool) {
         guard let session, userPaused != paused else { return }
@@ -673,6 +684,7 @@ public final class GameViewModel: ObservableObject {
         case .pause: setPaused(true)
         case .resume: setPaused(false)
         case .finish: finishGame()
+        case .swap: swapSides()
         case .status: break
         }
     }

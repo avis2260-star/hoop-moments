@@ -9,6 +9,8 @@ public enum RemoteMessage: Codable, Equatable {
     case pause
     case resume
     case finish
+    /// The teams changed ends (half-time): baskets now count at the other hoop.
+    case swap
 
     public func encoded() throws -> Data { try JSONEncoder().encode(self) }
     public static func decode(_ data: Data) throws -> RemoteMessage { try JSONDecoder().decode(RemoteMessage.self, from: data) }

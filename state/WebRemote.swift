@@ -127,6 +127,7 @@ public final class WebRemoteLogic {
             case "pause": command(.pause)
             case "resume": command(.resume)
             case "finish": command(.finish)
+            case "swap": command(.swap)
             default: return HTTPResponse(status: 404)
             }
             return HTTPResponse(status: 204)
@@ -172,6 +173,7 @@ public final class WebRemoteLogic {
     <div class=row id=pills></div>
     <button class=big id=mark onclick="cmd('mark')">⭐ סמן רגע!</button>
     <button class=sec id=pause onclick="cmd(paused?'resume':'pause')">⏸ הפסקה (פסק זמן)</button>
+    <button class=sec onclick="if(confirm('הקבוצות החליפו צד (מחצית)?'))cmd('swap')">🔄 החלפת צד (מחצית)</button>
     <button class=stop onclick="if(confirm('לסיים את הצילום ולבחור את הרגעים?'))cmd('finish')">⏹ סיים משחק</button>
     <p class=muted id=msg></p>
     <script>

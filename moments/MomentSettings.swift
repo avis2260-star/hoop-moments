@@ -82,6 +82,9 @@ public struct MomentSettings: Equatable, Codable, Sendable {
     public var gameTitle: String?
     /// Hoop tapped at setup: "ball through the net" detection + preference for moments near the basket.
     public var hoop: HoopMark?
+    /// The other basket (optional). `hoop` is the one we attack at the start; teams change ends at
+    /// half-time, so baskets in each half are told apart by which hoop the ball went through.
+    public var hoop2: HoopMark?
     /// Scoreboard boxes: score changes tell when (and for whom) a basket was scored.
     public var scoreboard: ScoreboardMark?
 
@@ -125,6 +128,7 @@ public struct MomentSettings: Equatable, Codable, Sendable {
         try check(roster.allSatisfy { $0.name.count <= 60 }, "roster: name too long")
         try check((gameTitle?.count ?? 0) <= 60, "game_title too long")
         if let hoop { try check(hoop.isValid, "hoop mark must be inside the frame") }
+        if let hoop2 { try check(hoop2.isValid, "second hoop mark must be inside the frame") }
         if let scoreboard { try check(scoreboard.isValid, "scoreboard boxes must be inside the frame") }
     }
 
@@ -132,7 +136,7 @@ public struct MomentSettings: Equatable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case subject, opponentColor, photoCount, output, kinds, lens, court, clipBefore, clipAfter, minGapSeconds, expectedMinutes,
-             candidateBudget, keepFullRecording, roster, gameTitle, hoop, scoreboard, smartZoom
+             candidateBudget, keepFullRecording, roster, gameTitle, hoop, hoop2, scoreboard, smartZoom
     }
 
     public init(from decoder: Decoder) throws {
@@ -154,6 +158,7 @@ public struct MomentSettings: Equatable, Codable, Sendable {
         roster = try c.decodeIfPresent([RosterPlayer].self, forKey: .roster) ?? []
         gameTitle = try c.decodeIfPresent(String.self, forKey: .gameTitle)
         hoop = try c.decodeIfPresent(HoopMark.self, forKey: .hoop)
+        hoop2 = try c.decodeIfPresent(HoopMark.self, forKey: .hoop2)
         scoreboard = try c.decodeIfPresent(ScoreboardMark.self, forKey: .scoreboard)
     }
 

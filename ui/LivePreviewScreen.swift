@@ -91,6 +91,7 @@ struct OverlayLayer: View {
     var people: [CGRect] = []
     var fill = true
     var hoop: HoopMark?
+    var hoop2: HoopMark?
     var scoreboard: ScoreboardMark?
 
     var body: some View {
@@ -110,12 +111,19 @@ struct OverlayLayer: View {
                         .frame(width: roi.width * r.width, height: roi.height * r.height)
                         .offset(x: r.minX + roi.x * r.width, y: r.minY + roi.y * r.height)
                 }
-                if let hoop {
-                    let d = hoop.width * r.width
-                    Ellipse()
-                        .stroke(.orange, lineWidth: 3)
-                        .frame(width: d, height: d * 0.4)
-                        .position(x: r.minX + hoop.center.x * r.width, y: r.minY + hoop.center.y * r.height)
+                // ① the hoop we attack first (orange), ② the other one (cyan)
+                ForEach(Array([(hoop, Color.orange, "1"), (hoop2, Color.cyan, "2")].enumerated()), id: \.offset) { _, item in
+                    if let h = item.0 {
+                        let d = h.width * r.width
+                        Ellipse()
+                            .stroke(item.1, lineWidth: 3)
+                            .frame(width: d, height: d * 0.4)
+                            .overlay(alignment: .top) {
+                                Text(item.2).font(.caption2.bold()).foregroundStyle(.black).padding(.horizontal, 3)
+                                    .background(item.1, in: Capsule()).offset(y: -16)
+                            }
+                            .position(x: r.minX + h.center.x * r.width, y: r.minY + h.center.y * r.height)
+                    }
                 }
                 if let scoreboard {
                     let boxes: [(BoundingBox, String, Color)] = [(scoreboard.ours, "שלנו", .green), (scoreboard.theirs, "שלהם", .red)]
@@ -152,6 +160,7 @@ struct OverlayLayer: View {
 public struct LivePreviewScreen: View {
     @ObservedObject var vm: GameViewModel
     @State private var confirmFinish = false
+    @State private var confirmSwap = false
     @State private var shutter = 0.0
     @State private var showRemoteQR = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -174,7 +183,8 @@ public struct LivePreviewScreen: View {
             } else {
                 OverlayLayer(court: vm.mode == .players ? vm.settings.court : nil,
                              roi: vm.mode == .hoop ? vm.advanced.roi : nil,
-                             hoop: vm.mode == .players ? vm.settings.hoop : nil)
+                             hoop: vm.mode == .players ? vm.settings.hoop : nil,
+                             hoop2: vm.mode == .players ? vm.settings.hoop2 : nil)
                     .ignoresSafeArea()
                 VStack(spacing: 10) {
                     statusBar
@@ -263,6 +273,20 @@ public struct LivePreviewScreen: View {
             .buttonStyle(.bordered)
             .tint(.white)
             .accessibilityLabel(vm.userPaused ? "המשך לחפש רגעים" : "הפסקה (פסק זמן)")
+            if vm.settings.hoop2 != nil {
+                Button { confirmSwap = true } label: {
+                    Image(systemName: "arrow.left.arrow.right").font(.headline)
+                }
+                .buttonStyle(.bordered)
+                .tint(vm.sideSwaps % 2 == 1 ? .cyan : .white)
+                .accessibilityLabel("החלפת צד")
+                .confirmationDialog("הקבוצות החליפו צד?", isPresented: $confirmSwap, titleVisibility: .visible) {
+                    Button("כן, מחצית: עכשיו תוקפים לסל השני") { vm.swapSides() }
+                    Button("ביטול", role: .cancel) {}
+                } message: {
+                    Text("אם לא לוחצים, האפליקציה מניחה החלפה באמצע המשחק.")
+                }
+            }
             Button(role: .destructive) { confirmFinish = true } label: {
                 Label("סיים משחק", systemImage: "stop.circle.fill").font(.headline)
             }

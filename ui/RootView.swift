@@ -252,7 +252,7 @@ private struct Row: View {
 /// Landscape camera setup: full-screen live picture, people boxes, the framing meter, tap a player for
 /// the shirt colour; mark the hoop, the scoreboard and the court; then start.
 struct SetupScreen: View {
-    enum MarkMode: Equatable { case none, hoop, scoreOurs, scoreTheirs, court }
+    enum MarkMode: Equatable { case none, hoop, hoop2, scoreOurs, scoreTheirs, court }
 
     @ObservedObject var vm: GameViewModel
     @Binding var showGuide: Bool
@@ -269,7 +269,7 @@ struct SetupScreen: View {
         ZStack {
             // the camera picture is drawn by RootView behind this screen; court marking shows it whole (fit)
             OverlayLayer(court: mode == .court ? nil : vm.settings.court, people: mode == .none ? vm.previewPeople : [],
-                         fill: mode != .court, hoop: vm.settings.hoop, scoreboard: shownScoreboard)
+                         fill: mode != .court, hoop: vm.settings.hoop, hoop2: vm.settings.hoop2, scoreboard: shownScoreboard)
                 .ignoresSafeArea()
             GeometryReader { geo in
                 let r = pictureRect(in: geo.size, fill: mode != .court)
@@ -333,7 +333,8 @@ struct SetupScreen: View {
             Button { showSettings = true } label: { Image(systemName: "gearshape.fill").font(.title2) }
                 .accessibilityLabel("הגדרות")
             Divider().frame(height: 22).overlay(.white.opacity(0.5))
-            markButton("סל", symbol: "basketball", done: vm.settings.hoop != nil) { mode = .hoop }
+            markButton("סל שלנו", symbol: "basketball", done: vm.settings.hoop != nil) { mode = .hoop }
+            markButton("סל שני", symbol: "basketball.fill", done: vm.settings.hoop2 != nil) { mode = .hoop2 }
             markButton("לוח תוצאות", symbol: "number.square", done: vm.settings.scoreboard != nil) {
                 draftOurs = nil
                 mode = .scoreOurs
@@ -392,13 +393,13 @@ struct SetupScreen: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(instruction).font(.subheadline.bold())
                 if mode == .court, let courtNote { Text(courtNote).font(.footnote) }
-                if mode != .hoop, let reading = vm.scoreReading {
+                if mode != .hoop, mode != .hoop2, let reading = vm.scoreReading {
                     Text("קורא עכשיו: \(reading.ours.map(String.init) ?? "?") – \(reading.theirs.map(String.init) ?? "?")")
                         .font(.footnote.monospacedDigit())
                 }
             }
             Spacer()
-            if mode == .hoop, vm.settings.hoop != nil {
+            if (mode == .hoop && vm.settings.hoop != nil) || (mode == .hoop2 && vm.settings.hoop2 != nil) {
                 Button { resizeHoop(1 / 1.15) } label: { Image(systemName: "minus.circle") }.accessibilityLabel("הקטן")
                 Button { resizeHoop(1.15) } label: { Image(systemName: "plus.circle") }.accessibilityLabel("הגדל")
             }
@@ -411,7 +412,7 @@ struct SetupScreen: View {
                 }
             } else {
                 Button("מחק", role: .destructive) {
-                    if mode == .hoop { vm.settings.hoop = nil } else { vm.settings.scoreboard = nil; draftOurs = nil; mode = .scoreOurs }
+                    if mode == .hoop { vm.settings.hoop = nil } else if mode == .hoop2 { vm.settings.hoop2 = nil } else { vm.settings.scoreboard = nil; draftOurs = nil; mode = .scoreOurs }
                 }
             }
             Button("סיום") {
@@ -431,7 +432,8 @@ struct SetupScreen: View {
 
     private var instruction: String {
         switch mode {
-        case .hoop: return vm.settings.hoop == nil ? "לחצו על מרכז הטבעת" : "אפשר ללחוץ שוב להזזה, ו-+/− לגודל הטבעת"
+        case .hoop: return vm.settings.hoop == nil ? "לחצו על מרכז הטבעת שאליה אנחנו תוקפים בחצי הראשון" : "אפשר ללחוץ שוב להזזה, ו-+/− לגודל הטבעת"
+        case .hoop2: return vm.settings.hoop2 == nil ? "לא חובה: לחצו על מרכז הטבעת השנייה. במחצית מתחלפים צדדים, והאפליקציה תדע של מי כל סל" : "אפשר ללחוץ שוב להזזה, ו-+/− לגודל הטבעת"
         case .scoreOurs: return "גררו מלבן סביב הניקוד של הקבוצה שלכם"
         case .scoreTheirs: return "עכשיו גררו מלבן סביב הניקוד של היריבה"
         case .court: return "גררו את 4 הפינות לקצוות אזור המשחק (כולל הסל)"
@@ -448,7 +450,7 @@ struct SetupScreen: View {
         switch mode {
         case .scoreOurs: return nil
         case .scoreTheirs: return draftOurs.map { ScoreboardMark(ours: $0, theirs: BoundingBox(x: 0, y: 0, width: 0, height: 0)) }
-        case .none, .hoop, .court: return vm.settings.scoreboard
+        case .none, .hoop, .hoop2, .court: return vm.settings.scoreboard
         }
     }
 
@@ -462,6 +464,9 @@ struct SetupScreen: View {
             pickMessage = vm.pickShirt(at: CGPoint(x: p.x, y: p.y)) ? "צבע החולצה נבחר" : nil
         case .hoop:
             vm.settings.hoop = HoopMark(center: p, width: vm.settings.hoop?.width ?? 0.035)
+        case .hoop2:
+            // the far basket looks smaller: start from the first one's size
+            vm.settings.hoop2 = HoopMark(center: p, width: vm.settings.hoop2?.width ?? vm.settings.hoop?.width ?? 0.035)
         case .scoreOurs, .scoreTheirs, .court:
             break
         }
@@ -520,9 +525,15 @@ struct SetupScreen: View {
     }
 
     private func resizeHoop(_ factor: Double) {
-        guard var hoop = vm.settings.hoop else { return }
-        hoop.width = min(0.3, max(0.006, hoop.width * factor))
-        vm.settings.hoop = hoop
+        if mode == .hoop2 {
+            guard var hoop = vm.settings.hoop2 else { return }
+            hoop.width = min(0.3, max(0.006, hoop.width * factor))
+            vm.settings.hoop2 = hoop
+        } else {
+            guard var hoop = vm.settings.hoop else { return }
+            hoop.width = min(0.3, max(0.006, hoop.width * factor))
+            vm.settings.hoop = hoop
+        }
     }
 }
 
