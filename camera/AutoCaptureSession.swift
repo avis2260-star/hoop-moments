@@ -228,7 +228,7 @@ extension AutoCaptureSession.Configuration {
         c.analysisFPS = 10
         // candidates may be close together; the final selection enforces settings.minGapSeconds
         c.policy = CaptureManager.Policy(cooldown: min(1.0, settings.minGapSeconds), maxCaptures: settings.effectiveCandidateBudget)
-        c.recordGame = settings.output.wantsClips
+        c.recordGame = settings.output.wantsClips || settings.keepFullRecording
         c.camera.zoom = settings.lens.zoom
         c.strategy = .bufferedFrame
         c.extractor.roiMargin = 0  // hoop / scoreboard crops must match their marks exactly
@@ -248,10 +248,13 @@ public struct GameResult {
     public var kept: [SavedMoment] = []
     /// Baskets seen during the game (net / scoreboard), with the moment linked to each of ours.
     public var baskets: [BasketLinker.Basket] = []
+    /// The whole game ("game.mov" in `directory`) when it was kept.
+    public var fullGame: String? = nil
 
     public init(directory: URL, photos: [SavedMoment], clips: [String], problems: [String],
-                kept: [SavedMoment] = [], baskets: [BasketLinker.Basket] = []) {
+                kept: [SavedMoment] = [], baskets: [BasketLinker.Basket] = [], fullGame: String? = nil) {
         self.directory = directory
+        self.fullGame = fullGame
         self.photos = photos
         self.clips = clips
         self.problems = problems
@@ -336,9 +339,15 @@ extension AutoCaptureSession {
             // for "previous games": title, date, roster, baskets
             let summary = GameSummary(title: settings.gameTitle, date: startedAt, roster: settings.roster, baskets: baskets)
             try? summary.jsonData().write(to: directory.appendingPathComponent(GameSummary.fileName))
+            let keptGame: String? = {
+                guard settings.keepFullRecording, let url = recorder?.url,
+                      FileManager.default.fileExists(atPath: url.path) else { return nil }
+                return url.lastPathComponent
+            }()
             guard !plan.clips.isEmpty, let recording = recorder?.url else {
+                if keptGame == nil, let url = recorder?.url { try? FileManager.default.removeItem(at: url) }
                 return completion(.success(GameResult(directory: directory, photos: photos, clips: [], problems: problems,
-                                                      kept: plan.kept, baskets: baskets)))
+                                                      kept: plan.kept, baskets: baskets, fullGame: keptGame)))
             }
             // clips that push in on the moment and pull back out
             var moves: [String: SmartFraming.Move] = [:]
@@ -360,7 +369,7 @@ extension AutoCaptureSession {
                 }
                 let clips = plan.clips.map(\.fileName).filter { failures[$0] == nil }
                 completion(.success(GameResult(directory: directory, photos: photos, clips: clips, problems: problems,
-                                               kept: plan.kept, baskets: baskets)))
+                                               kept: plan.kept, baskets: baskets, fullGame: keptGame)))
             }
             }
         }

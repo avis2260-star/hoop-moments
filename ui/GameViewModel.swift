@@ -820,7 +820,9 @@ public final class GameViewModel: ObservableObject {
     public func openPastGame(_ game: ArchivedGame) {
         resetResults()
         result = GameResult(directory: game.directory, photos: game.photos, clips: game.clips, problems: [],
-                            kept: game.kept, baskets: game.baskets)
+                            kept: game.kept, baskets: game.baskets,
+                            fullGame: FileManager.default.fileExists(atPath: game.directory.appendingPathComponent("game.mov").path)
+                                ? "game.mov" : nil)
         resultTitle = game.title
         gameDate = game.date
         albums = PlayerAlbum.make(moments: game.kept, photosKept: !game.photos.isEmpty, clips: game.clips, roster: game.roster)

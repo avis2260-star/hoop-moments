@@ -72,7 +72,7 @@ public struct MomentSettings: Equatable, Codable, Sendable {
     /// Candidates captured during the game (the best `photoCount` survive); default 3× the count.
     public var candidateBudget: Int?
     /// Keep the full-game recording after the clips are cut.
-    public var keepFullRecording = false
+    public var keepFullRecording = true
     /// Close-ups made after the game: photos cropped around the player, clips that zoom in and out.
     public var smartZoom = true
     /// Team list (number + full name). In team mode the app reads every player's number, tags each moment

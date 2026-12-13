@@ -32,6 +32,13 @@ public struct SettingsScreen: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    Toggle(isOn: $vm.settings.keepFullRecording) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("שמור את המשחק המלא")
+                            Text("כל המשחק נשמר כסרטון אחד, ואפשר להעביר אותו לגלריה ממסך התוצאות. משחק של שעה וחצי תופס כ־8–10 GB. אם המקום בטלפון אוזל, ההקלטה נעצרת לבד והרגעים ממשיכים להיאסף.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     Picker("זום", selection: $vm.settings.lens) {
                         ForEach(MomentSettings.Lens.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }

@@ -121,6 +121,29 @@ public struct ResultsScreen: View {
             .buttonStyle(.borderedProminent)
             .tint(.orange)
             .disabled(saving)
+            if let game = r.fullGame {
+                Button {
+                    saving = true
+                    saveMessage = "שומר את המשחק המלא… (זה יכול לקחת דקה)"
+                    PhotosSaver.save(photos: [], videos: [r.directory.appendingPathComponent(game)],
+                                     album: gameAlbumName) { outcome in
+                        saving = false
+                        switch outcome {
+                        case .success(_, let inAlbum):
+                            saveMessage = inAlbum ? "המשחק המלא נשמר בתמונות › אלבומים › רגעים › \(gameAlbumName)"
+                                : "המשחק המלא נשמר באפליקציית תמונות"
+                        case .denied: saveMessage = "אין הרשאה לשמור בתמונות. אפשר לאשר בהגדרות > פרטיות > תמונות."
+                        case let .failed(m): saveMessage = "שמירת המשחק נכשלה: \(m)"
+                        }
+                    }
+                } label: {
+                    Label("שמור משחק מלא לגלריה" + fullGameSize(r.directory.appendingPathComponent(game)),
+                          systemImage: "film.stack").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
+                .disabled(saving)
+            }
             if let saveMessage { Text(saveMessage).font(.footnote).foregroundStyle(.secondary) }
         }
     }
@@ -153,6 +176,11 @@ public struct ResultsScreen: View {
         let date = f.string(from: vm.gameDate ?? Date())
         if let title = vm.resultTitle, !title.isEmpty { return "\(title) · \(date)" }
         return "משחק · \(date)"
+    }
+
+    private func fullGameSize(_ url: URL) -> String {
+        guard let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, bytes > 0 else { return "" }
+        return " (" + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) + ")"
     }
 
     private func save(_ r: GameResult, photos: [SavedMoment], clips: [String], album: String) {
