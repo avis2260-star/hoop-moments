@@ -48,6 +48,11 @@ public struct GameDiagnostics: Codable, Equatable {
     /// Tags of the kept moments (jump, arms_up, basket, number:13 …).
     public var keptTags: [String: Int] = [:]
     public var nets = 0
+    /// Balls through the second hoop's net (two hoops marked).
+    public var nets2: Int? = nil
+    /// Seconds since the start of each net / net2 detection, to compare with the video.
+    public var netTimes: [Double]? = nil
+    public var net2Times: [Double]? = nil
     public var scoreChanges: [String] = []
     public var basketsOurs = 0
     public var basketsTheirs = 0
@@ -159,6 +164,12 @@ public final class DiagnosticsRecorder {
         d.problems = problems
         for tag in kept.flatMap(\.tags) { d.keptTags[tag, default: 0] += 1 }
         d.nets = events?.nets.count ?? 0
+        if let events {
+            let t0 = start ?? 0
+            d.nets2 = events.nets2.count
+            d.netTimes = events.nets.map { (($0 - t0) * 10).rounded() / 10 }
+            d.net2Times = events.nets2.map { (($0 - t0) * 10).rounded() / 10 }
+        }
         d.scoreChanges = (events?.scores ?? []).map { "t=\(Int($0.time)) \($0.side) +\($0.points) → \($0.score)" }
         d.basketsOurs = baskets.filter { $0.side != .theirs }.count
         d.basketsTheirs = baskets.filter { $0.side == .theirs }.count
