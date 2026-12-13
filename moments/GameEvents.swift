@@ -90,6 +90,10 @@ public struct NetMotionDetector {
         public var sideShare = 0.5
         /// One basket per this long.
         public var refractory: TimeInterval = 2.5
+        /// The net must have been calm just before (median movement of the last frames below this share of
+        /// `netRatio`): a flickering screen, lights or a waving net move all the time, a ball only briefly.
+        public var calmShare = 0.5
+        public var calmFrames = 8
         public init() {}
     }
 
@@ -99,6 +103,7 @@ public struct NetMotionDetector {
     private var previousSize = (0, 0)
     private var lastAbove: TimeInterval?
     private var lastEvent: TimeInterval?
+    private var netHistory: [Double] = []
 
     public init(hoop: HoopMark, tuning: Tuning = Tuning()) {
         self.hoop = hoop
@@ -143,7 +148,12 @@ public struct NetMotionDetector {
 
         if moving(above) >= tuning.aboveRatio { lastAbove = t }
         let netMove = moving(net)
-        guard netMove >= tuning.netRatio,
+        let before = netHistory.sorted()
+        netHistory.append(netMove)
+        if netHistory.count > tuning.calmFrames { netHistory.removeFirst(netHistory.count - tuning.calmFrames) }
+        // at least a few frames seen (no verdict on the first ones after start)
+        let calmBefore = before.count >= 3 && before[before.count / 2] < tuning.calmShare * tuning.netRatio
+        guard netMove >= tuning.netRatio, calmBefore,
               let a = lastAbove, t - a <= tuning.aboveWindow, t >= a,
               max(moving(left), moving(right)) <= tuning.sideShare * netMove,
               lastEvent.map({ t - $0 >= tuning.refractory }) ?? true else { return nil }

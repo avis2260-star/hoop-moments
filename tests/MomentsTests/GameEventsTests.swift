@@ -46,6 +46,23 @@ final class NetMotionDetectorTests: XCTestCase {
         XCTAssertEqual(events, 0)
     }
 
+    func testFlickeringStillPictureIsNotABasket() {
+        // a still photo on a screen: the textured rim/net area shimmers every frame (refresh, moiré)
+        var d = NetMotionDetector(hoop: hoop)
+        let base = crop(ball: nil)
+        let w = base.width, h = base.height
+        var events = 0
+        for i in 0..<100 {
+            var px = base.pixels
+            for y in 0..<h {
+                for x in (w / 3)..<(2 * w / 3) where (x + y + i) % 2 == 0 { px[y * w + x] = 200 }
+            }
+            let frame = try! ImageFrame(width: w, height: h, format: .gray8, pixels: px)
+            if d.process(frame, aspect: aspect, at: Double(i) * 0.1) != nil { events += 1 }
+        }
+        XCTAssertEqual(events, 0)
+    }
+
     func testPlayersAroundTheBasketSuppress() {
         var d = NetMotionDetector(hoop: hoop)
         let rh = hoop.width * aspect, rw = hoop.width
