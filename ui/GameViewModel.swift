@@ -333,6 +333,7 @@ public final class GameViewModel: ObservableObject {
         var s = settings
         s.gameTitle = "בדיקה"
         s.photoCount = min(s.photoCount, 10)
+        s.keepFullRecording = false  // a test's recording is not kept on the phone
         return s
     }
 

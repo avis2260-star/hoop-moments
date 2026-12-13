@@ -15,6 +15,10 @@ public struct GameDiagnostics: Codable, Equatable {
         public var photos: Int
         public var candidates: Int
         public var freeGB: Double?
+        /// Why the load is above normal (slowProcessing, ecoMode, lowPowerMode, warm …).
+        public var reasons: [String]? = nil
+        /// Analysis milliseconds per frame (p95 of the per-frame stages) at this moment.
+        public var p95Ms: Double? = nil
     }
 
     public struct Interruption: Codable, Equatable {
@@ -37,6 +41,7 @@ public struct GameDiagnostics: Codable, Equatable {
     public var rejections: [String: Int] = [:]
     public var counters: [String: Int] = [:]
     public var stageMeanMs: [String: Double] = [:]
+    public var stageP95Ms: [String: Double]? = nil
     public var kept = 0
     public var clips = 0
     public var problems = 0
@@ -113,7 +118,9 @@ public final class DiagnosticsRecorder {
         samples.append(.init(t: (now - start).rounded(), thermal: "\(s.device.thermal)", battery: s.device.batteryLevel,
                              charging: s.device.charging, analysisFPS: (s.analysisFPS * 10).rounded() / 10,
                              load: load.map { "\($0.level)" } ?? "normal", photos: s.photosSaved, candidates: s.candidates,
-                             freeGB: s.usableStorageBytes.map { (Double($0) / 1e8).rounded() / 10 }))
+                             freeGB: s.usableStorageBytes.map { (Double($0) / 1e8).rounded() / 10 },
+                             reasons: load.map { $0.reasons.map(\.rawValue) }.flatMap { $0.isEmpty ? nil : $0 },
+                             p95Ms: (s.analysisMillisecondsP95 * 10).rounded() / 10))
     }
 
     public func interrupted(_ reason: String, at now: TimeInterval) {
@@ -146,6 +153,7 @@ public final class DiagnosticsRecorder {
         d.rejections = Dictionary(uniqueKeysWithValues: s.rejections.map { ("\($0.key)", $0.value) })
         d.counters = s.counters
         d.stageMeanMs = s.stages.mapValues { ($0.mean * 10).rounded() / 10 }
+        d.stageP95Ms = s.stages.mapValues { ($0.p95 * 10).rounded() / 10 }
         d.kept = kept.count
         d.clips = clips
         d.problems = problems

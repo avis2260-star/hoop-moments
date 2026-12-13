@@ -294,13 +294,14 @@ struct SetupScreen: View {
             // touches and drawings are in picture coordinates: never mirrored for right-to-left
             .environment(\.layoutDirection, .leftToRight)
             VStack(spacing: 10) {
-                topBar
+                // court marking: the panel goes on top, so the bottom corners stay free to drag
+                if mode == .court { markPanel } else { topBar }
                 if mode == .none {
                     FramingMeter(advice: vm.advice)
                     if let pickMessage { Text(pickMessage).font(.footnote).foregroundStyle(.white) }
                 }
                 Spacer()
-                if mode == .none { startBar } else { markPanel }
+                if mode == .none { startBar } else if mode != .court { markPanel }
             }
             .padding()
         }
@@ -405,7 +406,7 @@ struct SetupScreen: View {
             }
             if mode == .court {
                 Button(action: autoSuggestCourt) { Label("הצע אוטומטית", systemImage: "wand.and.stars") }
-                Button("כל הפריים") {
+                Button("מחק סימון", role: .destructive) {
                     vm.settings.court = nil
                     vm.saveSettings()
                     mode = .none
