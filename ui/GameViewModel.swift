@@ -830,6 +830,44 @@ public final class GameViewModel: ObservableObject {
         highlights = game.highlights.mapValues { game.directory.appendingPathComponent($0) }
     }
 
+    // MARK: - A video from the gallery
+
+    @Published public private(set) var importPhase: VideoImportSession.Phase?
+    private var importSession: VideoImportSession?
+
+    /// Analyses a gallery video like a game. `done(nil)` = results ready (shown like a past game), `""` = cancelled, else the error text.
+    public func importVideo(_ url: URL, done: @escaping (String?) -> Void) {
+        guard importSession == nil else { return }
+        var s = settings
+        s.gameTitle = nil
+        let session = VideoImportSession(video: url, settings: s)
+        importSession = session
+        importPhase = .analysing(0)
+        UIApplication.shared.isIdleTimerDisabled = true
+        session.run(phase: { [weak self] p in self?.importPhase = p }) { [weak self] result in
+            guard let self else { return }
+            UIApplication.shared.isIdleTimerDisabled = false
+            self.importSession = nil
+            self.importPhase = nil
+            switch result {
+            case let .success(r):
+                self.resetResults()
+                self.result = r
+                self.resultTitle = "סרטון מהגלריה"
+                self.gameDate = Date()
+                self.albums = PlayerAlbum.make(moments: r.kept, photosKept: !r.photos.isEmpty, clips: r.clips,
+                                               roster: self.settings.roster)
+                done(nil)
+            case let .failure(e):
+                done(e == .sessionNotStarted ? "" : "\(e)")  // "" = cancelled
+            }
+        }
+    }
+
+    public func cancelImport() {
+        importSession?.cancel()
+    }
+
     public func closePastGame() {
         resetResults()
         refreshPastGames()  // highlights made meanwhile

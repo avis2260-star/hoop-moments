@@ -103,6 +103,7 @@ struct HomeScreen: View {
     let continueToCamera: () -> Void
     @State private var showPastGames = false
     @State private var showRemote = false
+    @State private var showImport = false
 
     var body: some View {
         NavigationStack {
@@ -181,6 +182,17 @@ struct HomeScreen: View {
                     }
                     .buttonStyle(.plain)
 
+                    Button { showImport = true } label: {
+                        HStack {
+                            Label("רגעים מסרטון מהגלריה", systemImage: "film.stack").font(.headline)
+                            Spacer()
+                            Image(systemName: "chevron.left").foregroundStyle(.tertiary)
+                        }
+                        .padding()
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
+
                     Button { showRemote = true } label: {
                         HStack {
                             Label("שלט רחוק (בטלפון השני)", systemImage: "appletvremote.gen4").font(.headline)
@@ -197,6 +209,7 @@ struct HomeScreen: View {
             .onAppear { vm.refreshPastGames() }
             .fullScreenCover(isPresented: $showPastGames) { PastGamesScreen(vm: vm) }
             .fullScreenCover(isPresented: $showRemote) { RemoteScreen() }
+            .fullScreenCover(isPresented: $showImport) { ImportVideoScreen(vm: vm) }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     Button(action: continueToCamera) {

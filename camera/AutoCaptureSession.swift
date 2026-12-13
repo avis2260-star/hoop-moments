@@ -297,8 +297,28 @@ extension AutoCaptureSession {
         let completion: (Result<GameResult, CaptureError>) -> Void = { r in DispatchQueue.main.async { completion(r) } }
         stop { [weak self] in
             guard let self else { return }
-            let recorder = self.recorder
+            let recording = self.recorder.map { RecordingInfo(url: $0.url, startTime: $0.startTime, duration: $0.duration) }
             DispatchQueue.global(qos: .userInitiated).async {
+                AutoCaptureSession.finalize(settings: settings, directory: directory, saved: saved, startedAt: startedAt,
+                                            events: events, scoreSamples: scoreSamples, recorder: recording,
+                                            progress: progress, completion: completion)
+            }
+        }
+    }
+
+    /// The video the moments are cut from: the game recording, or an imported video.
+    struct RecordingInfo {
+        let url: URL
+        let startTime: TimeInterval?
+        let duration: TimeInterval?
+        /// False for a rotated imported video: its clips are cut without the zoom moves.
+        var zoomClips = true
+    }
+
+    /// After the frames: keep the best moments, close-ups, baskets, clips. Runs on the calling (background) thread.
+    static func finalize(settings: MomentSettings, directory: URL, saved: [SavedMoment], startedAt: Date,
+                         events: GameEvents, scoreSamples: [GameEventMonitor.ScoreSample], recorder: RecordingInfo?,
+                         progress: ((String) -> Void)?, completion: @escaping (Result<GameResult, CaptureError>) -> Void) {
             // scoreboard crops (only the board) for tuning the reader afterwards
             if !scoreSamples.isEmpty {
                 let folder = directory.appendingPathComponent("scoreboard", isDirectory: true)
@@ -351,7 +371,7 @@ extension AutoCaptureSession {
             }
             // clips that push in on the moment and pull back out
             var moves: [String: SmartFraming.Move] = [:]
-            if settings.smartZoom, let start = recorder?.startTime {
+            if settings.smartZoom, recorder?.zoomClips ?? true, let start = recorder?.startTime {
                 let byIndex = Dictionary(plan.kept.map { ($0.index, $0) }, uniquingKeysWith: { a, _ in a })
                 for c in plan.clips {
                     guard let m = byIndex[c.momentIndex] else { continue }
@@ -371,8 +391,6 @@ extension AutoCaptureSession {
                 completion(.success(GameResult(directory: directory, photos: photos, clips: clips, problems: problems,
                                                kept: plan.kept, baskets: baskets, fullGame: keptGame)))
             }
-            }
-        }
     }
 }
 
