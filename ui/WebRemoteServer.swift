@@ -9,12 +9,12 @@ import UIKit
 /// The browser remote's network side: a tiny HTTP/1.1 server on the local network (one request per
 /// connection). Routes and the code check live in `WebRemoteLogic`.
 final class WebRemoteServer {
-    let logic: WebRemoteLogic
+    let logic: HTTPHandling
     private(set) var port: UInt16 = 0
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "web.remote")
 
-    init(logic: WebRemoteLogic) {
+    init(logic: HTTPHandling) {
         self.logic = logic
     }
 
@@ -113,6 +113,14 @@ final class FrameJPEGEncoder {
     private let lock = NSLock()
     private var busy = false
     private var latest: Data?
+    private let maxSide: CGFloat
+    private let quality: Double
+
+    /// 640 px for the remote's live view; the marking page asks for more pixels (the scoreboard digits).
+    init(maxSide: CGFloat = 640, quality: Double = 0.5) {
+        self.maxSide = maxSide
+        self.quality = quality
+    }
 
     var jpeg: Data? {
         lock.lock(); defer { lock.unlock() }
@@ -133,10 +141,10 @@ final class FrameJPEGEncoder {
         let image = CIImage(cvPixelBuffer: buffer)
         queue.async { [weak self] in
             guard let self else { return }
-            let scale = 640 / max(image.extent.width, 1)
+            let scale = min(1, self.maxSide / max(image.extent.width, image.extent.height, 1))
             let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             let data = self.context.jpegRepresentation(of: small, colorSpace: CGColorSpaceCreateDeviceRGB(),
-                                                       options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.5])
+                                                       options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): self.quality])
             self.lock.lock()
             if let data { self.latest = data }
             self.busy = false

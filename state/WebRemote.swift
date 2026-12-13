@@ -37,6 +37,7 @@ public struct HTTPResponse: Equatable {
         switch status {
         case 200: reason = "OK"
         case 204: reason = "No Content"
+        case 400: reason = "Bad Request"
         case 403: reason = "Forbidden"
         case 404: reason = "Not Found"
         case 429: reason = "Too Many Requests"
@@ -63,8 +64,13 @@ public struct WebRemoteStatus: Codable, Equatable {
     }
 }
 
+/// Anything the local HTTP server can serve.
+public protocol HTTPHandling: AnyObject {
+    func handle(_ r: HTTPRequest) -> HTTPResponse
+}
+
 /// Routes and access control; the network listener only moves bytes.
-public final class WebRemoteLogic {
+public final class WebRemoteLogic: HTTPHandling {
     public let code: String
     public var status: () -> WebRemoteStatus?
     public var command: (RemoteMessage) -> Void

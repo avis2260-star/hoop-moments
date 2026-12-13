@@ -273,6 +273,7 @@ struct SetupScreen: View {
     let back: () -> Void
     @State private var pickMessage: String?
     @State private var mode: MarkMode = .none
+    @State private var showMarking = false
     @State private var corners: [CGPoint] = []
     @State private var courtNote: String?
     @State private var drag: (CGPoint, CGPoint)?
@@ -338,6 +339,7 @@ struct SetupScreen: View {
         .statusBarHidden(true)
         .onAppear { vm.startPreview() }
         .onChange(of: mode) { m in vm.previewFill = m != .court }
+        .sheet(isPresented: $showMarking, onDismiss: { vm.stopMarking() }) { MarkingSheet(vm: vm) }
         .onDisappear { vm.previewFill = true }
     }
 
@@ -356,6 +358,10 @@ struct SetupScreen: View {
                 draftOurs = nil
                 mode = .scoreOurs
             }
+            Button { showMarking = true } label: {
+                Label("סימון בהגדלה", systemImage: "plus.magnifyingglass")
+            }
+            .accessibilityHint("סימון הסלים והלוח מהטלפון השני או בתמונה מוגדלת")
             markButton("מגרש", symbol: "sportscourt", done: vm.settings.court != nil) {
                 corners = vm.settings.court?.corners.map { CGPoint(x: $0.x, y: $0.y) }
                     ?? [CGPoint(x: 0.15, y: 0.35), CGPoint(x: 0.85, y: 0.35), CGPoint(x: 0.98, y: 0.95), CGPoint(x: 0.02, y: 0.95)]

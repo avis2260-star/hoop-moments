@@ -25,6 +25,8 @@ targets:
         NSCameraUsageDescription: "המצלמה מצלמת את המשחק ובוחרת את הרגעים. שום דבר לא נשלח מהטלפון."
         NSPhotoLibraryAddUsageDescription: "כדי לשמור את התמונות והקליפים שנבחרו באפליקציית תמונות."
         NSLocalNetworkUsageDescription: "כדי שטלפון שני עם האפליקציה ישמש שלט רחוק למצלמה (סימון רגע, הפסקה, סיום)."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         NSBonjourServices:
           - _hoop-remote._tcp
           - _hoop-remote._udp

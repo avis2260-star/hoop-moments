@@ -47,7 +47,11 @@ public struct PreviewPerson: Equatable {
 public final class GameViewModel: ObservableObject {
     // settings
     @Published public var settings: MomentSettings {
-        didSet { boardBox.value = settings.scoreboard }
+        didSet {
+            boardBox.value = settings.scoreboard
+            marksBox.value = WebMarks(hoop: settings.hoop, hoop2: settings.hoop2,
+                                      ours: settings.scoreboard?.ours, theirs: settings.scoreboard?.theirs)
+        }
     }
     @Published public var advanced: AdvancedTriggerSettings
     @Published public var mode: CaptureMode = .players
@@ -158,6 +162,17 @@ public final class GameViewModel: ObservableObject {
     /// Scoreboard marks for the video/vision queues (settings live on the main thread).
     private let boardBox = LockedBox<ScoreboardMark?>(nil)
 
+    // marking from a browser (second phone) or a zoomable view on this phone
+    @Published public private(set) var markURL: String?
+    @Published public private(set) var markLocalURL: URL?
+    @Published public private(set) var markProblem: String?
+    private var markServer: WebRemoteServer?
+    private let markLogicBox = LockedBox<WebMarkLogic?>(nil)
+    private let markEncoder = FrameJPEGEncoder(maxSide: 1920, quality: 0.7)
+    private let marksBox = LockedBox<WebMarks>(WebMarks())
+    private var draftOurs: BoundingBox?
+    private var draftTheirs: BoundingBox?
+
     /// Dim the screen after this long without a touch during the game.
     public var dimAfter: TimeInterval = 60
 
@@ -168,6 +183,8 @@ public final class GameViewModel: ObservableObject {
         advanced = (try? store.advancedSettings()) ?? AdvancedTriggerSettings(config: .default)
         loadController.ecoMode = advanced.ecoMode
         boardBox.value = settings.scoreboard
+        marksBox.value = WebMarks(hoop: settings.hoop, hoop2: settings.hoop2,
+                                  ours: settings.scoreboard?.ours, theirs: settings.scoreboard?.theirs)
     }
 
     /// App wiring: settings in Application Support, defaults from the bundled config.
@@ -222,8 +239,15 @@ public final class GameViewModel: ObservableObject {
         let check = SetupCheck(settings: settings)
         setupCheck = check
         let numberReader: JerseyNumberReader? = settings.wantsJerseyNumbers ? VisionJerseyNumberReader() : nil
+        let markLogicBox = self.markLogicBox, markEncoder = self.markEncoder
+        var lastMarkFrame = -1.0
         camera.onFrame = { [weak self] buffer in
             let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(buffer))
+            if markLogicBox.value?.isWatched == true, t - lastMarkFrame >= 0.5 || t < lastMarkFrame,
+               let pb = CMSampleBufferGetImageBuffer(buffer) {
+                lastMarkFrame = t
+                markEncoder.encode(pb)
+            }
             guard !visionBusy, t - last >= 0.5 || t < last, let pb = CMSampleBufferGetImageBuffer(buffer),
                   let frame = extractor.makeAnalysisFrame(pb, timestamp: t) else { return }
             last = t
@@ -260,6 +284,7 @@ public final class GameViewModel: ObservableObject {
     }
 
     public func stopPreview(_ done: (() -> Void)? = nil) {
+        stopMarking()
         guard let camera = previewCamera else { done?(); return }
         camera.onFrame = nil
         previewCamera = nil
@@ -392,7 +417,7 @@ public final class GameViewModel: ObservableObject {
         self.session = session
         attachPreview(session.camera.session)  // the preview camera is stopped: attaching now is instant
         let encoder = jpegEncoder
-        let watched = { [weak self] in self?.webServer?.logic.isWatched ?? false }
+        let watched = { [weak self] in (self?.webServer?.logic as? WebRemoteLogic)?.isWatched ?? false }
         session.frameTap = { buffer in if watched() { encoder.encode(buffer) } }
         session.start { [weak self] result in
             guard let self else { return }
@@ -887,6 +912,73 @@ public final class GameViewModel: ObservableObject {
 
     public func cancelImport() {
         importSession?.cancel()
+    }
+
+    // MARK: - Marking from a browser
+
+    /// Serves the marking page (second phone / zoomable view here) while the setup preview runs.
+    public func startMarking() {
+        guard markServer == nil, previewCamera != nil else { return }
+        let code = RemoteCode.make()
+        let encoder = markEncoder, marks = marksBox
+        let logic = WebMarkLogic(code: code, frame: { encoder.jpeg }, marks: { marks.value },
+                                 apply: { c in DispatchQueue.main.async { [weak self] in self?.applyMark(c) } })
+        markLogicBox.value = logic
+        let server = WebRemoteServer(logic: logic)
+        markServer = server
+        markProblem = nil
+        server.start { [weak self] state in
+            switch state {
+            case let .ready(port):
+                self?.markLocalURL = URL(string: "http://127.0.0.1:\(port)/?k=\(code)")
+                self?.markURL = WebRemoteServer.localAddress().map { "http://\($0):\(port)/?k=\(code)" }
+                self?.markProblem = nil
+            case let .problem(m):
+                self?.markProblem = m
+            case .starting:
+                break
+            }
+        }
+    }
+
+    public func stopMarking() {
+        markServer?.stop()
+        markServer = nil
+        markLogicBox.value = nil
+        markEncoder.clear()
+        markURL = nil
+        markLocalURL = nil
+        draftOurs = nil
+        draftTheirs = nil
+    }
+
+    private func applyMark(_ c: WebMarkCommand) {
+        switch c {
+        case let .hoop(h): settings.hoop = h
+        case let .hoop2(h): settings.hoop2 = h
+        case let .ours(b):
+            if var board = settings.scoreboard { board.ours = b; settings.scoreboard = board } else { draftOurs = b }
+        case let .theirs(b):
+            if var board = settings.scoreboard { board.theirs = b; settings.scoreboard = board } else { draftTheirs = b }
+        case .clearHoop: settings.hoop = nil
+        case .clearHoop2: settings.hoop2 = nil
+        case .clearBoard:
+            settings.scoreboard = nil
+            draftOurs = nil
+            draftTheirs = nil
+        }
+        if settings.scoreboard == nil, let o = draftOurs, let t = draftTheirs {
+            settings.scoreboard = ScoreboardMark(ours: o, theirs: t)
+            draftOurs = nil
+            draftTheirs = nil
+        }
+        saveSettings()
+        if settings.scoreboard == nil {  // one side drawn so far: show it on the page
+            var m = marksBox.value
+            m.ours = draftOurs.map { [$0.x, $0.y, $0.width, $0.height] }
+            m.theirs = draftTheirs.map { [$0.x, $0.y, $0.width, $0.height] }
+            marksBox.value = m
+        }
     }
 
     // MARK: - "מי זה?"
