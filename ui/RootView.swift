@@ -311,6 +311,9 @@ struct SetupScreen: View {
                 if mode == .court { markPanel } else { topBar }
                 if mode == .none {
                     FramingMeter(advice: vm.advice)
+                    RosterCheckStrip(roster: vm.settings.roster, seen: vm.rosterSeen,
+                                     teamCount: vm.previewPeople.filter { $0.team == true }.count,
+                                     othersCount: vm.previewPeople.filter { $0.team == false }.count)
                     if let pickMessage { Text(pickMessage).font(.footnote).foregroundStyle(.white) }
                 }
                 Spacer()
@@ -565,6 +568,42 @@ struct FramingMeter: View {
         .padding(10)
         .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Setup check: how many people wear our colour, and which roster numbers were read (green) or not yet (grey).
+struct RosterCheckStrip: View {
+    let roster: [RosterPlayer]
+    let seen: Set<Int>
+    let teamCount: Int
+    let othersCount: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("בצבע הקבוצה: \(teamCount) · אחרים: \(othersCount)")
+                .font(.footnote.bold())
+            if !roster.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(roster.sorted { $0.number < $1.number }) { p in
+                            let ok = seen.contains(p.number)
+                            Text("\(p.number)")
+                                .font(.callout.bold().monospacedDigit())
+                                .frame(minWidth: 30, minHeight: 28)
+                                .foregroundStyle(ok ? .black : .white.opacity(0.8))
+                                .background(ok ? Color.green : Color.gray.opacity(0.55), in: RoundedRectangle(cornerRadius: 7))
+                                .accessibilityLabel("\(p.displayName) \(ok ? "זוהה" : "עוד לא זוהה")")
+                        }
+                    }
+                }
+                Text("ירוק = המספר זוהה על חולצה בצבע הקבוצה. בקשו מהשחקנים לעמוד מול המצלמה כמה שניות.")
+                    .font(.caption2).opacity(0.85)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(10)
+        .frame(maxWidth: 520, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 #endif

@@ -44,7 +44,7 @@ public struct ResultsScreen: View {
                             Text("\(banner.title): \(banner.message)").font(.footnote).foregroundStyle(.red)
                         }
                         Text("כל הרגעים").font(.headline)
-                        MediaGrid(directory: result.directory, photos: result.photos, clips: result.clips)
+                        MediaGrid(directory: result.directory, photos: result.photos, clips: result.clips, vm: vm)
                         if !result.problems.isEmpty {
                             Text("\(result.problems.count) קבצים לא עובדו").font(.footnote).foregroundStyle(.secondary)
                         }
@@ -153,7 +153,7 @@ public struct ResultsScreen: View {
             Text("אלבומים אישיים").font(.headline)
             ForEach(vm.albums) { album in
                 NavigationLink {
-                    PlayerAlbumScreen(album: album, directory: r.directory) { save(r, photos: album.photos, clips: album.clips, album: "\(gameAlbumName) · \(album.player.displayName)") }
+                    PlayerAlbumScreen(album: album, directory: r.directory, vm: vm) { save(r, photos: album.photos, clips: album.clips, album: "\(gameAlbumName) · \(album.player.displayName)") }
                 } label: {
                     HStack {
                         Text("\(album.player.number)").font(.headline.monospacedDigit()).frame(width: 34)
@@ -230,13 +230,24 @@ struct Stat: View {
 }
 
 struct PlayerAlbumScreen: View {
-    let album: PlayerAlbum
+    let opened: PlayerAlbum
     let directory: URL
+    @ObservedObject var vm: GameViewModel
     let saveAll: () -> Void
+
+    init(album: PlayerAlbum, directory: URL, vm: GameViewModel, saveAll: @escaping () -> Void) {
+        opened = album
+        self.directory = directory
+        self.vm = vm
+        self.saveAll = saveAll
+    }
+
+    /// Follows "מי זה?" corrections made while the album is open.
+    private var album: PlayerAlbum { vm.albums.first { $0.id == opened.id } ?? opened }
 
     var body: some View {
         ScrollView {
-            MediaGrid(directory: directory, photos: album.photos, clips: album.clips).padding()
+            MediaGrid(directory: directory, photos: album.photos, clips: album.clips, vm: vm).padding()
         }
         .navigationTitle(album.player.displayName)
         .toolbar {
@@ -255,13 +266,15 @@ struct MediaGrid: View {
     let directory: URL
     let photos: [SavedMoment]
     let clips: [String]
+    /// Set: the full photo / clip gets a "מי זה?" menu.
+    var vm: GameViewModel? = nil
     private let grid = [GridItem(.adaptive(minimum: 110), spacing: 4)]
 
     var body: some View {
         LazyVGrid(columns: grid, spacing: 4) {
             ForEach(photos, id: \.index) { m in
                 let url = directory.appendingPathComponent(m.fileName)
-                NavigationLink { PhotoDetail(url: url) } label: {
+                NavigationLink { PhotoDetail(url: url).toolbar { WhoIsMenu(vm: vm, fileName: m.fileName) } } label: {
                     Thumbnail(url: url).overlay(alignment: .topLeading) {
                         if m.isBasket {
                             Text("🏀 סל").font(.caption2.bold()).padding(4)
@@ -272,11 +285,42 @@ struct MediaGrid: View {
             }
             ForEach(clips, id: \.self) { name in
                 let url = directory.appendingPathComponent(name)
-                NavigationLink { VideoPlayer(player: AVPlayer(url: url)).ignoresSafeArea() } label: {
+                NavigationLink {
+                    VideoPlayer(player: AVPlayer(url: url)).ignoresSafeArea()
+                        .toolbar { WhoIsMenu(vm: vm, fileName: name) }
+                } label: {
                     ZStack {
                         Rectangle().fill(.black).aspectRatio(16 / 9, contentMode: .fit)
                         Image(systemName: "play.circle.fill").font(.largeTitle).foregroundStyle(.white)
                     }
+                }
+            }
+        }
+    }
+}
+
+/// "מי זה?" — reassign the moment to another player on the roster (or to none of them).
+struct WhoIsMenu: ToolbarContent {
+    let vm: GameViewModel?
+    let fileName: String
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            if let vm, !vm.albums.isEmpty {
+                let current = vm.playerNumber(of: fileName)
+                Menu {
+                    ForEach(vm.albums.map(\.player)) { p in
+                        Button { vm.correctPlayer(fileName: fileName, number: p.number) } label: {
+                            if current == p.number { Label(p.displayName, systemImage: "checkmark") } else { Text(p.displayName) }
+                        }
+                    }
+                    Divider()
+                    Button { vm.correctPlayer(fileName: fileName, number: nil) } label: {
+                        if current == nil { Label("לא אחד מהשחקנים", systemImage: "checkmark") } else { Text("לא אחד מהשחקנים") }
+                    }
+                } label: {
+                    Label(current.map { "מי זה? (\($0))" } ?? "מי זה?", systemImage: "person.crop.circle.badge.questionmark")
+                        .labelStyle(.titleAndIcon)
                 }
             }
         }

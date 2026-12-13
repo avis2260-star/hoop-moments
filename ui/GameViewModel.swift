@@ -37,6 +37,13 @@ public enum CaptureMode: String, CaseIterable, Identifiable {
 /// The whole app's state for the screens: settings, setup preview, the running game, results.
 /// Views only read published values and call methods. Main thread only: every camera/session callback
 /// already arrives on the main queue (background work hops back with DispatchQueue.main).
+/// A person in the setup preview: green = our shirt colour, grey = not, white = could not tell.
+public struct PreviewPerson: Equatable {
+    public var rect: CGRect
+    public var team: Bool?
+    public var number: Int?
+}
+
 public final class GameViewModel: ObservableObject {
     // settings
     @Published public var settings: MomentSettings {
@@ -57,7 +64,10 @@ public final class GameViewModel: ObservableObject {
     @Published public var previewFill = true
     @Published public private(set) var advice: FramingAdvisor.Advice = .noPlayers
     /// People seen in the preview, normalized boxes (for the overlay and tap-to-pick).
-    @Published public private(set) var previewPeople: [CGRect] = []
+    @Published public private(set) var previewPeople: [PreviewPerson] = []
+    /// Roster numbers read on our shirts in the last 45 s of the setup preview.
+    @Published public private(set) var rosterSeen: Set<Int> = []
+    private var setupCheck: SetupCheck?
     @Published public var markingCourt = false
     /// Live scoreboard reading during setup (to check the boxes are right).
     @Published public private(set) var scoreReading: (ours: Int?, theirs: Int?)?
@@ -209,6 +219,9 @@ public final class GameViewModel: ObservableObject {
         let visionQueue = self.visionQueue
         let boardBox = self.boardBox
         let scoreReader = VisionScoreReader()
+        let check = SetupCheck(settings: settings)
+        setupCheck = check
+        let numberReader: JerseyNumberReader? = settings.wantsJerseyNumbers ? VisionJerseyNumberReader() : nil
         camera.onFrame = { [weak self] buffer in
             let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(buffer))
             guard !visionBusy, t - last >= 0.5 || t < last, let pb = CMSampleBufferGetImageBuffer(buffer),
@@ -218,13 +231,16 @@ public final class GameViewModel: ObservableObject {
             let board = boardBox.value
             visionQueue.async {
                 let people = (try? VisionPersonDetector().detect(in: frame.image)) ?? []
+                let checked = check.analyse(frame.image, people: people, at: t, reader: numberReader)
+                let seen = check.seen(at: t)
                 let reading = board.map { b in
                     (ours: frame.image.cropped(normalized: b.ours).flatMap(scoreReader.readScore),
                      theirs: frame.image.cropped(normalized: b.theirs).flatMap(scoreReader.readScore))
                 }
                 camera.videoQueue.async { visionBusy = false }
                 DispatchQueue.main.async {
-                    self?.previewAnalysed(frame, people: people)
+                    self?.previewAnalysed(frame, people: people, checked: checked)
+                    if self?.rosterSeen != seen { self?.rosterSeen = seen }
                     self?.scoreReading = reading
                 }
             }
@@ -264,6 +280,8 @@ public final class GameViewModel: ObservableObject {
     public func leaveCameraSetup() {
         advisor = FramingAdvisor()
         previewPeople = []
+        rosterSeen = []
+        setupCheck = nil
         stopPreview()
     }
 
@@ -274,14 +292,17 @@ public final class GameViewModel: ObservableObject {
         stopPreview { [weak self] in self?.startPreview() }
     }
 
-    private func previewAnalysed(_ frame: AnalysisFrame, people: [PersonObservation]) {
+    private func previewAnalysed(_ frame: AnalysisFrame, people: [PersonObservation], checked: [SetupCheck.Person]) {
         guard previewCamera != nil else { return }
         advisor.add(people, imageWidth: frame.image.width, imageHeight: frame.image.height,
                     sourceHeight: frame.sourceHeight, court: settings.court)
         advice = advisor.advice(lens: settings.lens)
         lastPreviewFrame = (frame.image, people)
         let w = Double(frame.image.width), h = Double(frame.image.height)
-        previewPeople = people.map { CGRect(x: $0.box.x / w, y: $0.box.y / h, width: $0.box.width / w, height: $0.box.height / h) }
+        previewPeople = checked.map {
+            PreviewPerson(rect: CGRect(x: $0.box.x / w, y: $0.box.y / h, width: $0.box.width / w, height: $0.box.height / h),
+                          team: $0.team, number: $0.number)
+        }
     }
 
     /// Court corners suggested from the live picture (floor colour around the players' feet), or nil.
@@ -866,6 +887,29 @@ public final class GameViewModel: ObservableObject {
 
     public func cancelImport() {
         importSession?.cancel()
+    }
+
+    // MARK: - "מי זה?"
+
+    /// The player now assigned to a moment (photo or clip file name), after corrections.
+    public func playerNumber(of fileName: String) -> Int? {
+        let stem = PlayerCorrections.stem(fileName)
+        return result?.kept.first { PlayerCorrections.stem($0.fileName) == stem }?.jerseyNumber
+    }
+
+    /// The parent says who is in this moment (nil = none of the roster). Saved beside the game.
+    public func correctPlayer(fileName: String, number: Int?) {
+        guard var r = result else { return }
+        let before = playerNumber(of: fileName)
+        var corrections = PlayerCorrections.load(from: r.directory)
+        corrections.set(number, for: fileName)
+        try? corrections.save(to: r.directory)
+        r.kept = corrections.apply(r.kept)
+        result = r
+        let roster = albums.map(\.player)
+        albums = PlayerAlbum.make(moments: r.kept, photosKept: !r.photos.isEmpty, clips: r.clips, roster: roster)
+        // those players' highlight videos are out of date now
+        for n in [before, number].compactMap({ $0 }) { highlights[n] = nil }
     }
 
     public func closePastGame() {

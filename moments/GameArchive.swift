@@ -82,7 +82,7 @@ public enum GameArchive {
                             title: summary?.title,
                             photos: selection.photos.filter { exists($0.fileName) },
                             clips: selection.clips.map(\.fileName).filter(exists),
-                            kept: selection.kept ?? selection.photos,
+                            kept: PlayerCorrections.load(from: directory).apply(selection.kept ?? selection.photos),
                             roster: summary?.roster ?? [],
                             baskets: summary?.baskets ?? [],
                             highlights: highlights)

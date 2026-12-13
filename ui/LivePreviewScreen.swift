@@ -88,7 +88,7 @@ func pictureRect(in size: CGSize, fill: Bool = true, aspect: CGFloat = 16.0 / 9.
 struct OverlayLayer: View {
     var court: CourtArea?
     var roi: BoundingBox?
-    var people: [CGRect] = []
+    var people: [PreviewPerson] = []
     var fill = true
     var hoop: HoopMark?
     var hoop2: HoopMark?
@@ -141,11 +141,18 @@ struct OverlayLayer: View {
                         }
                     }
                 }
-                ForEach(Array(people.enumerated()), id: \.offset) { _, b in
+                ForEach(Array(people.enumerated()), id: \.offset) { _, p in
+                    let b = p.rect
+                    let color: Color = p.team == true ? .green : p.team == false ? .gray : .white
                     RoundedRectangle(cornerRadius: 3)
-                        .stroke(.white.opacity(0.8), lineWidth: 1)
+                        .stroke(color.opacity(0.9), lineWidth: p.team == true ? 2.5 : 1)
                         .frame(width: b.width * r.width, height: b.height * r.height)
                         .offset(x: r.minX + b.minX * r.width, y: r.minY + b.minY * r.height)
+                    if let n = p.number {
+                        Text("\(n)").font(.caption.bold().monospacedDigit()).foregroundStyle(.black)
+                            .padding(.horizontal, 5).background(.green, in: Capsule())
+                            .offset(x: r.minX + b.minX * r.width, y: r.minY + b.minY * r.height - 18)
+                    }
                 }
             }
         }
