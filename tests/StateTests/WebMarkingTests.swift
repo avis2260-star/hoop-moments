@@ -41,4 +41,31 @@ final class WebMarkingTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(WebMarks.self, from: marks.body).hoop, [0.5, 0.5, 0.04])
         XCTAssertTrue(String(decoding: logic.handle(req("/", ["k": "1234"])).body, as: UTF8.self).contains("ניקוד שלנו"))
     }
+
+    func testCourtCorners() {
+        let c = WebMarkCommand.parse(["what": "court", "p": "0.1,0.6;0.9,0.6;0.95,0.95;0.05,0.95"])
+        XCTAssertEqual(c, .court(CourtArea(corners: [Point(x: 0.1, y: 0.6), Point(x: 0.9, y: 0.6),
+                                                     Point(x: 0.95, y: 0.95), Point(x: 0.05, y: 0.95)])))
+        XCTAssertNil(WebMarkCommand.parse(["what": "court", "p": "0.1,0.6;0.9,0.6"]), "needs 3 corners")
+        XCTAssertNil(WebMarkCommand.parse(["what": "court", "p": "0.1,0.6;0.9,1.6;0.5,0.9"]), "inside the frame")
+        XCTAssertNil(WebMarkCommand.parse(["what": "court", "p": "0.1,0.6;x;0.5,0.9"]))
+        XCTAssertEqual(WebMarkCommand.parse(["what": "clear", "item": "court"]), .clearCourt)
+        let marks = WebMarks(court: CourtArea(corners: [Point(x: 0, y: 0.5), Point(x: 1, y: 0.5), Point(x: 0.5, y: 1)]))
+        XCTAssertEqual(marks.court, [[0, 0.5], [1, 0.5], [0.5, 1]])
+    }
+
+    func testLiveStreamNeedsTheCodeAndCountsAsWatching() {
+        var now = 100.0
+        let logic = WebMarkLogic(code: "1234", frame: { Data([1, 2, 3]) }, clock: { now })
+        XCTAssertNil(logic.stream(req("/stream.mjpg", ["k": "9999"])))
+        XCTAssertNil(logic.stream(req("/frame.jpg", ["k": "1234"])), "only the stream path streams")
+        guard let source = logic.stream(req("/stream.mjpg", ["k": "1234"])) else { return XCTFail("no stream") }
+        now = 110
+        XCTAssertFalse(logic.isWatched)
+        XCTAssertEqual(source(), Data([1, 2, 3]))
+        XCTAssertTrue(logic.isWatched, "each pulled frame keeps the encoder running")
+        let remote = WebRemoteLogic(code: "4821", frame: { Data([9]) }, clock: { now })
+        XCTAssertEqual(remote.stream(req("/stream.mjpg", ["k": "4821"]))?(), Data([9]))
+        XCTAssertTrue(String(decoding: remote.handle(req("/", ["k": "4821"])).body, as: UTF8.self).contains("stream.mjpg"))
+    }
 }

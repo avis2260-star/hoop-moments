@@ -67,6 +67,63 @@ public struct WebRemoteStatus: Codable, Equatable {
 /// Anything the local HTTP server can serve.
 public protocol HTTPHandling: AnyObject {
     func handle(_ r: HTTPRequest) -> HTTPResponse
+    /// A live picture (`/stream.mjpg`): the server keeps the connection open and pushes each new
+    /// JPEG from the returned source. Nil = not a stream request (or the code is wrong).
+    func stream(_ r: HTTPRequest) -> (() -> Data?)?
+}
+
+public extension HTTPHandling {
+    func stream(_ r: HTTPRequest) -> (() -> Data?)? { nil }
+}
+
+/// The 4-digit code check shared by the remote and the marking page: 10 wrong tries lock it for a
+/// minute. Also remembers when the picture was last asked for (frames are encoded only then).
+public final class CodeGate {
+    public let code: String
+    private let lock = NSLock()
+    private var failures = 0
+    private var lockedUntil: TimeInterval = 0
+    private var lastWatch: TimeInterval = -.infinity
+    private let clock: () -> TimeInterval
+
+    public enum Outcome: Equatable { case ok, locked, wrong }
+
+    public init(code: String, clock: @escaping () -> TimeInterval) {
+        self.code = code
+        self.clock = clock
+    }
+
+    public func check(_ r: HTTPRequest) -> Outcome {
+        lock.lock(); defer { lock.unlock() }
+        let now = clock()
+        if now < lockedUntil { return .locked }
+        guard r.query["k"] == code else {
+            failures += 1
+            if failures >= 10 { failures = 0; lockedUntil = now + 60 }
+            return .wrong
+        }
+        failures = 0
+        if r.path == "/frame.jpg" || r.path == "/stream.mjpg" { lastWatch = now }
+        return .ok
+    }
+
+    public func watched() {
+        lock.lock(); lastWatch = clock(); lock.unlock()
+    }
+
+    public var isWatched: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return clock() - lastWatch < 3
+    }
+
+    /// The source for `/stream.mjpg` once the code is right; every pull counts as watching.
+    public func stream(_ r: HTTPRequest, frame: @escaping () -> Data?) -> (() -> Data?)? {
+        guard r.method == "GET", r.path == "/stream.mjpg", check(r) == .ok else { return nil }
+        return { [weak self] in
+            self?.watched()
+            return frame()
+        }
+    }
 }
 
 /// Routes and access control; the network listener only moves bytes.
@@ -76,11 +133,7 @@ public final class WebRemoteLogic: HTTPHandling {
     public var command: (RemoteMessage) -> Void
     /// The latest picture as JPEG (nil = none yet).
     public var frame: () -> Data?
-    private let lock = NSLock()
-    private var failures = 0
-    private var lockedUntil: TimeInterval = 0
-    private var lastFrameRequest: TimeInterval = -.infinity
-    private let clock: () -> TimeInterval
+    private let gate: CodeGate
 
     public init(code: String, status: @escaping () -> WebRemoteStatus? = { nil }, command: @escaping (RemoteMessage) -> Void = { _ in },
                 frame: @escaping () -> Data? = { nil },
@@ -89,34 +142,25 @@ public final class WebRemoteLogic: HTTPHandling {
         self.status = status
         self.command = command
         self.frame = frame
-        self.clock = clock
+        gate = CodeGate(code: code, clock: clock)
     }
 
     /// Someone watched the picture in the last few seconds: only then are frames encoded.
-    public var isWatched: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return clock() - lastFrameRequest < 3
+    public var isWatched: Bool { gate.isWatched }
+
+    public func stream(_ r: HTTPRequest) -> (() -> Data?)? {
+        gate.stream(r) { [weak self] in self?.frame() }
     }
 
     public func handle(_ r: HTTPRequest) -> HTTPResponse {
         if r.path == "/" && r.query["k"] == nil { return html(Self.loginPage) }
-        // the code: 10 wrong tries lock it for a minute
-        lock.lock()
-        let now = clock()
-        if now < lockedUntil {
-            lock.unlock()
-            return HTTPResponse(status: 429, body: Data("נסו שוב בעוד דקה".utf8))
-        }
-        guard r.query["k"] == code else {
-            failures += 1
-            if failures >= 10 { failures = 0; lockedUntil = now + 60 }
-            lock.unlock()
+        switch gate.check(r) {
+        case .locked: return Self.lockedResponse
+        case .wrong:
             return r.path == "/" ? html(Self.loginPage.replacingOccurrences(of: "<!--error-->", with: "<p class=err>קוד שגוי</p>"))
                 : HTTPResponse(status: 403)
+        case .ok: break
         }
-        failures = 0
-        if r.path == "/frame.jpg" { lastFrameRequest = now }
-        lock.unlock()
 
         switch (r.method, r.path) {
         case ("GET", "/"):
@@ -145,6 +189,22 @@ public final class WebRemoteLogic: HTTPHandling {
     private func html(_ s: String) -> HTTPResponse {
         HTTPResponse(status: 200, contentType: "text/html; charset=utf-8", body: Data(s.utf8))
     }
+
+    static let lockedResponse = HTTPResponse(status: 429, body: Data("נסו שוב בעוד דקה".utf8))
+
+    /// Page script: show the live stream in `img`; if the browser can't, poll single frames.
+    /// `live(img, onFrame)` starts it, `live.stop()` / `live.start()` pause and resume.
+    static let liveScript = """
+    function Live(img,q,every,onFrame){let mode='stream',url=null,busy=false,on=false,timer=null;
+      function poll(){if(!on||busy||document.hidden)return;busy=true;fetch(q('/frame.jpg?t='+Date.now())).then(r=>r.ok?r.blob():null).then(b=>{
+        if(b&&on&&mode=='poll'){const u=URL.createObjectURL(b);img.src=u;if(url)URL.revokeObjectURL(url);url=u}}).finally(()=>{busy=false})}
+      img.addEventListener('load',()=>{if(onFrame)onFrame()});
+      img.addEventListener('error',()=>{if(on&&mode=='stream'){mode='poll';timer=setInterval(poll,every)}});
+      this.start=()=>{if(on)return;on=true;if(mode=='stream')img.src=q('/stream.mjpg?t='+Date.now());else if(!timer)timer=setInterval(poll,every)};
+      this.stop=()=>{on=false;if(timer){clearInterval(timer);timer=null}if(mode=='stream')img.removeAttribute('src')};
+      document.addEventListener('visibilitychange',()=>{if(document.hidden){if(on){this.stop();on='was'}}else if(on==='was'){on=false;this.start()}});
+      this.start()}
+    """
 
     static let style = """
     <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -198,9 +258,8 @@ public final class WebRemoteLogic: HTTPHandling {
       let o='';if(j.court)o+='<polygon points="'+j.court.map(c=>c.join(',')).join(' ')+'" fill="rgba(0,200,0,.12)" stroke="#2ecc71" stroke-width=".004"/>';
       if(j.hoop)o+='<ellipse cx="'+j.hoop[0]+'" cy="'+j.hoop[1]+'" rx="'+(j.hoop[2]/2)+'" ry="'+(j.hoop[2]*0.35)+'" fill=none stroke="#f47321" stroke-width=".004"/>';
       document.getElementById('ov').innerHTML=o;}).catch(()=>{document.getElementById('msg').textContent='אין חיבור למצלמה…'})}
-    function frame(){if(busy||document.hidden)return;busy=true;fetch(q('/frame.jpg?t='+Date.now())).then(r=>r.ok?r.blob():null).then(b=>{
-      if(b){const u=URL.createObjectURL(b);document.getElementById('img').src=u;if(url)URL.revokeObjectURL(url);url=u}}).finally(()=>{busy=false})}
-    status();setInterval(status,2000);setInterval(frame,400);
+    \(liveScript)
+    new Live(document.getElementById('img'),q,250);status();setInterval(status,2000);
     </script></body></html>
     """
 }

@@ -12,6 +12,9 @@ final class WebRemoteServer {
     let logic: HTTPHandling
     private(set) var port: UInt16 = 0
     private var listener: NWListener?
+    /// Open live-picture connections (at most a few: each one is a JPEG push loop).
+    private var streams: [ObjectIdentifier: NWConnection] = [:]
+    private static let maxStreams = 3
     private let queue = DispatchQueue(label: "web.remote")
 
     init(logic: HTTPHandling) {
@@ -48,6 +51,10 @@ final class WebRemoteServer {
     func stop() {
         listener?.cancel()
         listener = nil
+        queue.async { [weak self] in
+            self?.streams.values.forEach { $0.cancel() }
+            self?.streams = [:]
+        }
     }
 
     private func serve(_ c: NWConnection) {
@@ -61,6 +68,9 @@ final class WebRemoteServer {
             var buffer = buffer
             if let data { buffer.append(data) }
             if let request = HTTPRequest.parse(buffer) {
+                if let source = self.logic.stream(request) {
+                    return self.startStream(c, source: source)
+                }
                 let response = self.logic.handle(request)
                 c.send(content: response.serialized(), completion: .contentProcessed { _ in c.cancel() })
             } else if done || error != nil || buffer.count > 16_384 {
@@ -69,6 +79,52 @@ final class WebRemoteServer {
                 self.receive(c, buffer: buffer)
             }
         }
+    }
+
+    // MARK: - Live picture (MJPEG)
+
+    /// `multipart/x-mixed-replace`: one long response, a new JPEG part whenever the picture changes.
+    /// Browsers show it in a plain <img>, with no new connection per frame.
+    private func startStream(_ c: NWConnection, source: @escaping () -> Data?) {
+        guard listener != nil, streams.count < Self.maxStreams else {
+            let busy = HTTPResponse(status: 429, body: Data("busy".utf8))
+            return c.send(content: busy.serialized(), completion: .contentProcessed { _ in c.cancel() })
+        }
+        let id = ObjectIdentifier(c)
+        streams[id] = c
+        c.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled: self?.streams[id] = nil
+            default: break
+            }
+        }
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n"
+            + "Cache-Control: no-store\r\nPragma: no-cache\r\nConnection: close\r\n\r\n"
+        c.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] error in
+            if error != nil { return self?.endStream(c) }
+            self?.push(c, source: source, last: nil)
+        })
+    }
+
+    private func push(_ c: NWConnection, source: @escaping () -> Data?, last: Data?) {
+        guard listener != nil, streams[ObjectIdentifier(c)] != nil else { return endStream(c) }
+        guard let jpeg = source(), jpeg != last else {
+            queue.asyncAfter(deadline: .now() + 0.025) { [weak self] in self?.push(c, source: source, last: last) }
+            return
+        }
+        var part = Data("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: \(jpeg.count)\r\n\r\n".utf8)
+        part.append(jpeg)
+        part.append(Data("\r\n".utf8))
+        // the next frame goes only after this one left: a slow phone gets fewer frames, never a backlog
+        c.send(content: part, completion: .contentProcessed { [weak self] error in
+            if error != nil { return self?.endStream(c) }
+            self?.push(c, source: source, last: jpeg)
+        })
+    }
+
+    private func endStream(_ c: NWConnection) {
+        streams[ObjectIdentifier(c)] = nil
+        c.cancel()
     }
 
     /// The phone's local address: on Wi-Fi (en*), or as a hotspot itself (bridge*). Private IPv4 only
@@ -115,11 +171,16 @@ final class FrameJPEGEncoder {
     private var latest: Data?
     private let maxSide: CGFloat
     private let quality: Double
+    private let minInterval: TimeInterval
+    private var lastStart: TimeInterval = -.infinity
 
     /// 640 px for the remote's live view; the marking page asks for more pixels (the scoreboard digits).
-    init(maxSide: CGFloat = 640, quality: Double = 0.5) {
+    /// Up to `1 / minInterval` pictures a second (12 by default: smooth on the remote, light on the
+    /// camera phone's battery and heat).
+    init(maxSide: CGFloat = 640, quality: Double = 0.5, minInterval: TimeInterval = 1.0 / 12) {
         self.maxSide = maxSide
         self.quality = quality
+        self.minInterval = minInterval
     }
 
     var jpeg: Data? {
@@ -134,9 +195,11 @@ final class FrameJPEGEncoder {
     }
 
     func encode(_ buffer: CVPixelBuffer) {
+        let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
-        if busy { lock.unlock(); return }
+        if busy || now - lastStart < minInterval { lock.unlock(); return }
         busy = true
+        lastStart = now
         lock.unlock()
         let image = CIImage(cvPixelBuffer: buffer)
         queue.async { [weak self] in

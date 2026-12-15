@@ -50,7 +50,7 @@ public final class GameViewModel: ObservableObject {
         didSet {
             boardBox.value = settings.scoreboard
             marksBox.value = WebMarks(hoop: settings.hoop, hoop2: settings.hoop2,
-                                      ours: settings.scoreboard?.ours, theirs: settings.scoreboard?.theirs)
+                                      ours: settings.scoreboard?.ours, theirs: settings.scoreboard?.theirs, court: settings.court)
         }
     }
     @Published public var advanced: AdvancedTriggerSettings
@@ -184,7 +184,7 @@ public final class GameViewModel: ObservableObject {
         loadController.ecoMode = advanced.ecoMode
         boardBox.value = settings.scoreboard
         marksBox.value = WebMarks(hoop: settings.hoop, hoop2: settings.hoop2,
-                                  ours: settings.scoreboard?.ours, theirs: settings.scoreboard?.theirs)
+                                  ours: settings.scoreboard?.ours, theirs: settings.scoreboard?.theirs, court: settings.court)
     }
 
     /// App wiring: settings in Application Support, defaults from the bundled config.
@@ -243,7 +243,7 @@ public final class GameViewModel: ObservableObject {
         var lastMarkFrame = -1.0
         camera.onFrame = { [weak self] buffer in
             let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(buffer))
-            if markLogicBox.value?.isWatched == true, t - lastMarkFrame >= 0.5 || t < lastMarkFrame,
+            if markLogicBox.value?.isWatched == true, t - lastMarkFrame >= 0.2 || t < lastMarkFrame,
                let pb = CMSampleBufferGetImageBuffer(buffer) {
                 lastMarkFrame = t
                 markEncoder.encode(pb)
@@ -960,6 +960,8 @@ public final class GameViewModel: ObservableObject {
             if var board = settings.scoreboard { board.ours = b; settings.scoreboard = board } else { draftOurs = b }
         case let .theirs(b):
             if var board = settings.scoreboard { board.theirs = b; settings.scoreboard = board } else { draftTheirs = b }
+        case let .court(c): settings.court = c
+        case .clearCourt: settings.court = nil
         case .clearHoop: settings.hoop = nil
         case .clearHoop2: settings.hoop2 = nil
         case .clearBoard:
