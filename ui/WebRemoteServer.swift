@@ -101,7 +101,7 @@ final class WebRemoteServer {
         let head = "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n"
             + "Cache-Control: no-store\r\nPragma: no-cache\r\nConnection: close\r\n\r\n"
         c.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] error in
-            if error != nil { return self?.endStream(c) }
+            if error != nil { self?.endStream(c); return }
             self?.push(c, source: source, last: nil)
         })
     }
@@ -117,7 +117,7 @@ final class WebRemoteServer {
         part.append(Data("\r\n".utf8))
         // the next frame goes only after this one left: a slow phone gets fewer frames, never a backlog
         c.send(content: part, completion: .contentProcessed { [weak self] error in
-            if error != nil { return self?.endStream(c) }
+            if error != nil { self?.endStream(c); return }
             self?.push(c, source: source, last: jpeg)
         })
     }
