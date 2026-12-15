@@ -9,7 +9,22 @@ import UIKit
 /// The browser remote's network side: a tiny HTTP/1.1 server on the local network (one request per
 /// connection). Routes and the code check live in `WebRemoteLogic`.
 final class WebRemoteServer {
-    let logic: HTTPHandling
+    private var _logic: HTTPHandling
+    private let logicLock = NSLock()
+    var logic: HTTPHandling {
+        logicLock.lock(); defer { logicLock.unlock() }
+        return _logic
+    }
+
+    /// Serve something else on the same address (setup page → game remote).
+    func setLogic(_ l: HTTPHandling) {
+        logicLock.lock(); _logic = l; logicLock.unlock()
+        // open live pictures belong to the old page: close them, the new page opens its own
+        queue.async { [weak self] in
+            self?.streams.values.forEach { $0.cancel() }
+            self?.streams = [:]
+        }
+    }
     private(set) var port: UInt16 = 0
     private var listener: NWListener?
     /// Open live-picture connections (at most a few: each one is a JPEG push loop).
@@ -18,7 +33,7 @@ final class WebRemoteServer {
     private let queue = DispatchQueue(label: "web.remote")
 
     init(logic: HTTPHandling) {
-        self.logic = logic
+        _logic = logic
     }
 
     enum State: Equatable { case starting, ready(UInt16), problem(String) }

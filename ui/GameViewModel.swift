@@ -49,8 +49,7 @@ public final class GameViewModel: ObservableObject {
     @Published public var settings: MomentSettings {
         didSet {
             boardBox.value = settings.scoreboard
-            marksBox.value = WebMarks(hoop: settings.hoop, hoop2: settings.hoop2,
-                                      ours: settings.scoreboard?.ours, theirs: settings.scoreboard?.theirs, court: settings.court)
+            refreshMarks()
         }
     }
     @Published public var advanced: AdvancedTriggerSettings
@@ -151,7 +150,7 @@ public final class GameViewModel: ObservableObject {
     }
     private var activeObserver: NSObjectProtocol?
     /// "Test for 2 minutes": the game ends by itself and is titled as a test.
-    @Published public var trial = false
+    @Published public var trial = false { didSet { refreshMarks() } }
     public static let trialSeconds: TimeInterval = 120
     private var runningTrial = false
     /// Games that never finished (app closed, battery died): offered for recovery on the home screen.
@@ -167,6 +166,17 @@ public final class GameViewModel: ObservableObject {
     @Published public private(set) var markLocalURL: URL?
     @Published public private(set) var markProblem: String?
     private var markServer: WebRemoteServer?
+    /// "התחל צילום" from the second phone: the setup server is kept and becomes the game remote, so the
+    /// page there just turns into the remote (same address, same code).
+    private var handoffServer: WebRemoteServer?
+    /// One code for the setup page and the game remote, kept between games: a link saved on the second
+    /// phone's home screen keeps working (same Wi-Fi, port 8080).
+    private var controlCode: String {
+        if let c = UserDefaults.standard.string(forKey: "controlCode"), c.count == 4 { return c }
+        let c = RemoteCode.make()
+        UserDefaults.standard.set(c, forKey: "controlCode")
+        return c
+    }
     private let markLogicBox = LockedBox<WebMarkLogic?>(nil)
     private let markEncoder = FrameJPEGEncoder(maxSide: 1920, quality: 0.7)
     private let marksBox = LockedBox<WebMarks>(WebMarks())
@@ -369,7 +379,11 @@ public final class GameViewModel: ObservableObject {
         gameDate = Date()
         telemetry = SessionTelemetry.Snapshot()
         // build the game session while the preview camera stops (in parallel), start it once the camera is free
-        guard let session = makeSession() else { return }
+        if markServer != nil {  // keep the second phone's connection through the switch
+            handoffServer = markServer
+            markServer = nil
+        }
+        guard let session = makeSession() else { return dropHandoff() }
         stopPreview { [weak self] in self?.launch(session) }
     }
 
@@ -434,6 +448,7 @@ public final class GameViewModel: ObservableObject {
                 UIApplication.shared.isIdleTimerDisabled = true  // the screen must not lock mid-game
                 self.startTicker()
             case let .failure(e):
+                self.dropHandoff()
                 self.session = nil
                 self.attachPreview(nil)
                 self.flow.send(.error(e))
@@ -680,7 +695,7 @@ public final class GameViewModel: ObservableObject {
     private func startRemote() {
         marks = 0
         userPaused = false
-        let host = RemoteHost(code: RemoteCode.make())
+        let host = RemoteHost(code: controlCode)
         host.onCommand = { [weak self] m in self?.handleRemote(m) }
         host.onPeersChanged = { [weak self] n in self?.remotesConnected = n }
         host.start()
@@ -691,10 +706,18 @@ public final class GameViewModel: ObservableObject {
         let logic = WebRemoteLogic(code: host.code, status: { status.value },
                                    command: { m in DispatchQueue.main.async { [weak self] in self?.handleRemote(m) } },
                                    frame: { encoder.jpeg })
+        webRemoteProblem = nil
+        if let server = handoffServer, server.port != 0 {
+            handoffServer = nil
+            server.setLogic(logic)
+            webServer = server
+            webRemotePort = server.port
+            refreshWebRemoteAddress()
+        } else {
+        dropHandoff()
         let server = WebRemoteServer(logic: logic)
         webServer = server
         webRemotePort = nil
-        webRemoteProblem = nil
         server.start { [weak self] state in
             switch state {
             case let .ready(port):
@@ -706,6 +729,7 @@ public final class GameViewModel: ObservableObject {
                 break
             }
             self?.refreshWebRemoteAddress()
+        }
         }
         // Bluetooth camera shutter button / volume buttons mark a moment (iOS 17.2+)
         if #available(iOS 17.2, *) {
@@ -919,10 +943,13 @@ public final class GameViewModel: ObservableObject {
     /// Serves the marking page (second phone / zoomable view here) while the setup preview runs.
     public func startMarking() {
         guard markServer == nil, previewCamera != nil else { return }
-        let code = RemoteCode.make()
+        let code = controlCode
         let encoder = markEncoder, marks = marksBox
+        refreshMarks()
         let logic = WebMarkLogic(code: code, frame: { encoder.jpeg }, marks: { marks.value },
-                                 apply: { c in DispatchQueue.main.async { [weak self] in self?.applyMark(c) } })
+                                 apply: { c in DispatchQueue.main.async { [weak self] in self?.applyMark(c) } },
+                                 start: { DispatchQueue.main.async { [weak self] in self?.startFromRemote() } })
+        UIApplication.shared.isIdleTimerDisabled = true  // the camera phone stays awake on the tripod
         markLogicBox.value = logic
         let server = WebRemoteServer(logic: logic)
         markServer = server
@@ -941,7 +968,24 @@ public final class GameViewModel: ObservableObject {
         }
     }
 
+    /// The second phone pressed "התחל צילום" (only from the setup screen, nothing else open).
+    private func startFromRemote() {
+        guard markServer != nil, session == nil, previewCamera != nil else { return }
+        startGame()
+    }
+
+    private func dropHandoff() {
+        handoffServer?.stop()
+        handoffServer = nil
+    }
+
+    private func refreshMarks() {
+        marksBox.value = WebMarks(hoop: settings.hoop, hoop2: settings.hoop2, ours: settings.scoreboard?.ours,
+                                  theirs: settings.scoreboard?.theirs, court: settings.court, trial: trial)
+    }
+
     public func stopMarking() {
+        if session == nil { UIApplication.shared.isIdleTimerDisabled = false }
         markServer?.stop()
         markServer = nil
         markLogicBox.value = nil

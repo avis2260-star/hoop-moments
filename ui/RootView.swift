@@ -339,7 +339,7 @@ struct SetupScreen: View {
         .statusBarHidden(true)
         .onAppear { vm.startPreview() }
         .onChange(of: mode) { m in vm.previewFill = m != .court }
-        .sheet(isPresented: $showMarking, onDismiss: { vm.stopMarking() }) { MarkingSheet(vm: vm) }
+        .sheet(isPresented: $showMarking) { MarkingSheet(vm: vm) }
         .onDisappear { vm.previewFill = true }
     }
 
@@ -400,6 +400,12 @@ struct SetupScreen: View {
                 }
             }
             Spacer()
+            Button { showMarking = true } label: {
+                Label("שליטה מהטלפון השני", systemImage: "iphone.radiowaves.left.and.right")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .accessibilityHint("קוד QR: סימון, תמונה חיה והתחלת הצילום מטלפון אחר")
             Button { vm.startGame() } label: {
                 Label(vm.trial ? "התחל בדיקה (2 דק׳)" : "התחל צילום", systemImage: vm.trial ? "stopwatch" : "record.circle")
                     .font(.title3.bold()).padding(.horizontal, 8)

@@ -9,9 +9,12 @@ public struct WebMarks: Codable, Equatable {
     public var ours: [Double]?      // x, y, width, height
     public var theirs: [Double]?
     public var court: [[Double]]?   // corners, x, y
+    /// The camera is set for a 2-minute test (the start button says so).
+    public var trial: Bool?
 
     public init(hoop: HoopMark? = nil, hoop2: HoopMark? = nil, ours: BoundingBox? = nil, theirs: BoundingBox? = nil,
-                court: CourtArea? = nil) {
+                court: CourtArea? = nil, trial: Bool = false) {
+        self.trial = trial
         self.court = court.map { $0.corners.map { [$0.x, $0.y] } }
         self.hoop = hoop.map { [$0.center.x, $0.center.y, $0.width] }
         self.hoop2 = hoop2.map { [$0.center.x, $0.center.y, $0.width] }
@@ -74,15 +77,18 @@ public final class WebMarkLogic: HTTPHandling {
     public var frame: () -> Data?
     public var marks: () -> WebMarks
     public var apply: (WebMarkCommand) -> Void
+    /// "התחל צילום" pressed on the page.
+    public var start: () -> Void
     private let gate: CodeGate
 
     public init(code: String, frame: @escaping () -> Data? = { nil }, marks: @escaping () -> WebMarks = { WebMarks() },
-                apply: @escaping (WebMarkCommand) -> Void = { _ in },
+                apply: @escaping (WebMarkCommand) -> Void = { _ in }, start: @escaping () -> Void = {},
                 clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.code = code
         self.frame = frame
         self.marks = marks
         self.apply = apply
+        self.start = start
         gate = CodeGate(code: code, clock: clock)
     }
 
@@ -116,6 +122,9 @@ public final class WebMarkLogic: HTTPHandling {
             guard let c = WebMarkCommand.parse(r.query) else { return HTTPResponse(status: 400) }
             apply(c)
             return HTTPResponse(status: 204)
+        case ("POST", "/start"):
+            start()
+            return HTTPResponse(status: 204)
         default:
             return HTTPResponse(status: 404)
         }
@@ -136,7 +145,7 @@ public final class WebMarkLogic: HTTPHandling {
     .tabs button .ok{color:#2ecc71}
     .tools{display:flex;gap:6px}.tools button{margin:0;padding:10px;font-size:15px}
     </style></head><body>
-    <h1>סימון הסלים, הלוח והמגרש</h1>
+    <h1>הכנה מהטלפון השני</h1>
     <div class=tabs>
       <button id=t_hoop onclick="pick('hoop')">סל שלנו <span class=ok id=k_hoop></span></button>
       <button id=t_hoop2 onclick="pick('hoop2')">סל שני <span class=ok id=k_hoop2></span></button>
@@ -156,6 +165,8 @@ public final class WebMarkLogic: HTTPHandling {
     </div>
     <p class=muted>הגדלה: שתי אצבעות על התמונה. הסימון נשמר מיד במצלמה.</p>
     <p class=muted id=msg></p>
+    <button class=big id=start onclick="startGame()">⏺ התחל צילום</button>
+    <p class=muted>אחרי ההתחלה הדף הזה הופך לשלט של המשחק. טיפ: "הוסף למסך הבית" בדפדפן, והקישור יעבוד גם במשחק הבא.</p>
     <script>
     const K='__CODE__';let mode='hoop',marks={},frozen=false,url=null,aspect=16/9,drag=null,pts=[];
     const q=(p)=>p+(p.includes('?')?'&':'?')+'k='+K;const $=(i)=>document.getElementById(i);
@@ -202,7 +213,15 @@ public final class WebMarkLogic: HTTPHandling {
       if(marks.ours)o+=box(marks.ours,'#2ecc71');if(marks.theirs)o+=box(marks.theirs,'#ff6b6b');
       if(drag){const a=drag.a,b=drag.b;o+=box([Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1])],'#fff')}
       $('ov').innerHTML=o;for(const t of TABS)$('k_'+t).textContent=marks[t]?'✓':''}
-    function load(){return fetch(q('/marks')).then(r=>r.json()).then(j=>{marks=j;$('msg').textContent='';draw()})
+    function startLabel(){$('start').textContent=marks.trial?'⏱ התחל בדיקה (2 דק׳)':'⏺ התחל צילום'}
+    function startGame(){if(!confirm(marks.trial?'להתחיל בדיקה של 2 דקות?':'להתחיל לצלם את המשחק?'))return;
+      $('start').disabled=true;$('start').textContent='מתחיל…';live.stop();
+      fetch(q('/start'),{method:'POST'}).then(r=>{if(!r.ok)throw 0;const t0=Date.now();
+        const w=setInterval(()=>{fetch(q('/status')).then(r=>{if(r.ok){clearInterval(w);location.replace(q('/'))}}).catch(()=>{});
+          if(Date.now()-t0>25000){clearInterval(w);$('start').disabled=false;startLabel();live.start();
+            $('msg').textContent='הצילום לא התחיל. בדקו מה כתוב על מסך האייפון.'}},1000)})
+      .catch(()=>{$('start').disabled=false;startLabel();live.start();$('msg').textContent='אין חיבור למצלמה…'})}
+    function load(){return fetch(q('/marks')).then(r=>r.json()).then(j=>{marks=j;$('msg').textContent='';if(!$('start').disabled)startLabel();draw()})
       .catch(()=>{$('msg').textContent='אין חיבור למצלמה…'})}
     \(WebRemoteLogic.liveScript)
     const live=new Live($('img'),q,400,()=>{const i=$('img');if(i.naturalHeight&&Math.abs(i.naturalWidth/i.naturalHeight-aspect)>0.01){aspect=i.naturalWidth/i.naturalHeight;draw()}});

@@ -68,4 +68,18 @@ final class WebMarkingTests: XCTestCase {
         XCTAssertEqual(remote.stream(req("/stream.mjpg", ["k": "4821"]))?(), Data([9]))
         XCTAssertTrue(String(decoding: remote.handle(req("/", ["k": "4821"])).body, as: UTF8.self).contains("stream.mjpg"))
     }
+
+    func testStartFromThePageNeedsTheCode() {
+        var started = 0
+        let logic = WebMarkLogic(code: "1234", marks: { WebMarks(trial: true) }, start: { started += 1 })
+        XCTAssertEqual(logic.handle(req("/start", ["k": "0000"], method: "POST")).status, 403)
+        XCTAssertEqual(logic.handle(req("/start", ["k": "1234"])).status, 404, "a link alone never starts the camera")
+        XCTAssertEqual(started, 0)
+        XCTAssertEqual(logic.handle(req("/start", ["k": "1234"], method: "POST")).status, 204)
+        XCTAssertEqual(started, 1)
+        XCTAssertEqual(logic.handle(req("/status", ["k": "1234"])).status, 404, "the page waits for the game remote's status")
+        let marks = logic.handle(req("/marks", ["k": "1234"]))
+        XCTAssertEqual(try JSONDecoder().decode(WebMarks.self, from: marks.body).trial, true)
+        XCTAssertTrue(String(decoding: logic.handle(req("/", ["k": "1234"])).body, as: UTF8.self).contains("התחל צילום"))
+    }
 }
