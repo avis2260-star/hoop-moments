@@ -102,7 +102,6 @@ struct HomeScreen: View {
     @Binding var showSettings: Bool
     let continueToCamera: () -> Void
     @State private var showPastGames = false
-    @State private var showRemote = false
     @State private var showImport = false
 
     var body: some View {
@@ -192,23 +191,11 @@ struct HomeScreen: View {
                         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
                     }
                     .buttonStyle(.plain)
-
-                    Button { showRemote = true } label: {
-                        HStack {
-                            Label("שלט רחוק (בטלפון השני)", systemImage: "appletvremote.gen4").font(.headline)
-                            Spacer()
-                            Image(systemName: "chevron.left").foregroundStyle(.tertiary)
-                        }
-                        .padding()
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-                    }
-                    .buttonStyle(.plain)
                 }
                 .padding()
             }
             .onAppear { vm.refreshPastGames() }
             .fullScreenCover(isPresented: $showPastGames) { PastGamesScreen(vm: vm) }
-            .fullScreenCover(isPresented: $showRemote) { RemoteScreen() }
             .fullScreenCover(isPresented: $showImport) { ImportVideoScreen(vm: vm) }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
