@@ -50,6 +50,10 @@ public final class GameViewModel: ObservableObject {
         didSet {
             boardBox.value = settings.scoreboard
             refreshMarks()
+            if settings.hoop != oldValue.hoop || settings.hoop2 != oldValue.hoop2 || settings.court != oldValue.court
+                || settings.scoreboard != oldValue.scoreboard {
+                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.marksAtKey)
+            }
         }
     }
     @Published public var advanced: AdvancedTriggerSettings
@@ -153,6 +157,11 @@ public final class GameViewModel: ObservableObject {
     @Published public var trial = false { didSet { refreshMarks() } }
     public static let trialSeconds: TimeInterval = 120
     private var runningTrial = false
+    /// A real game ended: the next game starts with no hoops / court / scoreboard marked.
+    private var clearMarksOnNewGame = false
+    private static let marksAtKey = "marksAt"
+    /// Marks older than this belong to another game (another hall, another day).
+    private static let marksLifetime: TimeInterval = 5 * 3600
     /// Games that never finished (app closed, battery died): offered for recovery on the home screen.
     @Published public private(set) var unfinishedGames: [UnfinishedGame] = []
     private var lastInteraction = Date()
@@ -229,6 +238,8 @@ public final class GameViewModel: ObservableObject {
 
     public func startPreview() {
         guard previewCamera == nil, case .setup = flow.phase else { return }
+        let markedAt = UserDefaults.standard.double(forKey: Self.marksAtKey)
+        if Date().timeIntervalSince1970 - markedAt > Self.marksLifetime { clearMarks() }
         var cam = CameraSettings()
         cam.zoom = settings.lens.zoom
         cam.lockAfterSettling = false
@@ -574,6 +585,7 @@ public final class GameViewModel: ObservableObject {
         let events = session.gameEvents
         let wasTrial = runningTrial
         runningTrial = false
+        if !wasTrial { clearMarksOnNewGame = true }  // a test keeps them for the game that follows
         UIApplication.shared.isIdleTimerDisabled = false
         if mode == .hoop {
             let saved = session.storage.savedMoments
@@ -1079,6 +1091,22 @@ public final class GameViewModel: ObservableObject {
         sentToParents = []
         flow.send(.newGame)
         advisor = FramingAdvisor()
+        if clearMarksOnNewGame {
+            clearMarksOnNewGame = false
+            clearMarks()
+        }
+    }
+
+    /// Hoops, second hoop, court outline and scoreboard: each game is marked afresh.
+    public func clearMarks() {
+        guard settings.hoop != nil || settings.hoop2 != nil || settings.court != nil || settings.scoreboard != nil else { return }
+        settings.hoop = nil
+        settings.hoop2 = nil
+        settings.court = nil
+        settings.scoreboard = nil
+        draftOurs = nil
+        draftTheirs = nil
+        saveSettings()
     }
 
 }
